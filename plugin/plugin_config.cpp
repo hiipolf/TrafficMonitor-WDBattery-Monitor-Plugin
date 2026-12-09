@@ -38,6 +38,24 @@ bool IsIgnoreField(const std::wstring& name) {
     return name.size() >= 6 && name.compare(0, 6, L"Ignore") == 0;
 }
 
+// A field of the Fast Pair section: "Source", "Source1", "Source2" ...
+bool IsSourceField(const std::wstring& name) {
+    return name.size() >= 6 && name.compare(0, 6, L"Source") == 0;
+}
+
+// The id of a Fast Pair group: the account key filter of the broadcast, in hex. An empty
+// filter is written as "none".
+bool ValidSourceId(const std::wstring& id) {
+    if (id.empty() || id.size() > 8) return false;
+    if (id == L"none") return true;
+    for (wchar_t c : id) {
+        if (!((c >= L'0' && c <= L'9') || (c >= L'A' && c <= L'F') || (c >= L'a' && c <= L'f'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // The value of a field is written with a backslash in front of the characters that would
 // otherwise be read as a separator.
 std::wstring Escape(const std::wstring& text) {
@@ -127,13 +145,21 @@ std::wstring SerializeConfig(const PluginConfig& config) {
         ++number;
         text += L"Ignore" + std::to_wstring(number) + L"=" + key + L"\n";
     }
+
+    text += L"\n[FastPair]\n";
+    number = 0;
+    for (const FastPairBinding& binding : config.fast_pair) {
+        ++number;
+        text += L"Source" + std::to_wstring(number) + L"=" + Escape(binding.id) + L"=" +
+                Escape(binding.name) + L"\n";
+    }
     return text;
 }
 
 bool ParseConfig(const std::wstring& text, PluginConfig& out) {
     out = PluginConfig{};
     bool readable = false;
-    enum class Section { None, Slots, Aliases, Ignored };
+    enum class Section { None, Slots, Aliases, Ignored, FastPair };
     Section section = Section::None;
 
     size_t position = 0;
@@ -160,6 +186,9 @@ bool ParseConfig(const std::wstring& text, PluginConfig& out) {
                 readable = true;
             } else if (name == L"Ignored") {
                 section = Section::Ignored;
+                readable = true;
+            } else if (name == L"FastPair") {
+                section = Section::FastPair;
                 readable = true;
             } else {
                 section = Section::None;  // an unknown section is ignored
@@ -192,11 +221,31 @@ bool ParseConfig(const std::wstring& text, PluginConfig& out) {
         } else if (section == Section::Ignored && IsIgnoreField(name)) {
             const std::wstring device_key = Unescape(value);
             if (ValidDeviceKey(device_key)) out.preferences.ignored.push_back(device_key);
+        } else if (section == Section::FastPair && IsSourceField(name)) {
+            std::wstring raw_id;
+            std::wstring raw_name;
+            if (SplitAtEquals(value, raw_id, raw_name)) {
+                const std::wstring id = Trim(Unescape(raw_id));
+                const std::wstring device_name = Trim(Unescape(raw_name));
+                if (ValidSourceId(id) && aliases::ValidName(device_name)) {
+                    out.fast_pair.push_back(FastPairBinding{ id, device_name });
+                }
+            }
         }
         // An unknown field is ignored.
         if (last) break;
     }
     Normalize(out.preferences.ignored);
+    // The Fast Pair groups are kept in the order of their id, so two configurations with
+    // the same groups in a different order are the same configuration.
+    std::sort(out.fast_pair.begin(), out.fast_pair.end(),
+              [](const FastPairBinding& a, const FastPairBinding& b) { return a.id < b.id; });
+    std::vector<FastPairBinding> groups;
+    for (const FastPairBinding& binding : out.fast_pair) {
+        if (!groups.empty() && groups.back().id == binding.id) continue;
+        groups.push_back(binding);
+    }
+    out.fast_pair = groups;
     return readable;
 }
 

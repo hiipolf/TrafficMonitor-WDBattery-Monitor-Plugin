@@ -34,7 +34,10 @@ rem translation units are not part of this product.
 set SOURCES=
 for %%f in (plugin\*.cpp) do set SOURCES=!SOURCES! %%f
 for %%f in (src\devices.cpp src\hid.cpp) do set SOURCES=!SOURCES! %%f
-for %%f in (src\drivers\*.cpp) do set SOURCES=!SOURCES! %%f
+rem The upstream Fast Pair parser (src\drivers\fastpair.cpp) is left out on purpose: the
+rem plugin has its own (plugin\fast_pair.cpp), so that it sees every advertisement the
+rem upstream watcher receives. The upstream sources themselves stay untouched.
+for %%f in (src\drivers\*.cpp) do if /I not "%%f"=="src\drivers\fastpair.cpp" set SOURCES=!SOURCES! %%f
 
 cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
     /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_UNICODE /DUNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
@@ -125,3 +128,14 @@ link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
     build_plugin\tests\dll_load_test.obj ^
     /OUT:build_plugin\tests\dll_load_test.exe || exit /b 1
 echo Built build_plugin\tests\dll_load_test.exe
+
+rem The Fast Pair test: the parse of an advertisement, the keys of the parts and the
+rem configuration that keeps the names the user gave the broadcast groups.
+cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
+    /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_UNICODE /DUNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
+    /I plugin /I src /I src\drivers ^
+    /c plugin\tests\fast_pair_test.cpp /Fobuild_plugin\tests\ || exit /b 1
+link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
+    build_plugin\slot_model.obj build_plugin\plugin_config.obj build_plugin\fast_pair.obj build_plugin\tests\fast_pair_test.obj ^
+    /OUT:build_plugin\tests\fast_pair_test.exe || exit /b 1
+echo Built build_plugin\tests\fast_pair_test.exe

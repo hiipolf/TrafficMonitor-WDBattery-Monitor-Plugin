@@ -60,6 +60,10 @@ registry; the plugin never reads or writes them. The two never affect each other
   and looks at the driver set inside it.
 - `build_plugin/tests/real_device_probe.exe` — a development tool that reads the devices
   of this machine once and prints them.
+- `build_plugin/tests/fast_pair_test.exe` — the Fast Pair broadcast parser and the
+  grouping of the broadcasts: the parser of the real advertisement samples, the group of
+  a device that broadcasts from different addresses, and the three readings a named group
+  gives.
 
 The upstream app keeps its own build line (`build-msvc.bat` → `BatteryHub.exe`), which the
 plugin build does not touch.
@@ -98,6 +102,33 @@ that goes quiet keeps the reading it had and that reading ages.
 | 陈旧 | the reading is three poll intervals old or more (at least ten minutes) |
 | 未知 | the device was never read |
 
+## The Fast Pair broadcasts
+
+Some headphones do not report their level over GATT: they broadcast it (Fast Pair,
+Bluetooth service data 0xFE2C). The upstream app matches such a broadcast by the public
+address the device is paired with, and on this machine that address never shows up in the
+broadcasts — the earbuds broadcast from a random address that changes. The upstream
+matching therefore fails here, and the upstream code stays as it is.
+
+The plugin does it differently: it groups the broadcasts by their account key filter
+(the first field of the advertisement) and lets the user bind a group to a name once.
+The name is what the device is known by afterwards, so a changing address does not
+matter.
+
+- The plugin build does not compile the upstream parser (`src/drivers/fastpair.cpp`).
+  `plugin/fast_pair.cpp` takes its place and speaks the same seam the upstream
+  Bluetooth watcher calls (`FastPairOnAdvert`), so the watcher of the upstream code
+  keeps running and the plugin sees every advertisement it receives.
+- "Fast Pair 广播…" in the options dialog lists the groups the plugin heard, with the
+  levels of the three parts. The user gives a group a name and binds it. The binding
+  does not need the device in the Windows device list: such a device has no GATT battery
+  service at all.
+- A bound group gives three readings, one per part: the left earbud, the right earbud
+  and the charging case. Each of them has its own key (`fp:<group>:left`, `:right`,
+  `:box`), so each of them can fill a slot of its own.
+- A group that was not heard for five minutes keeps its three readings, but without a
+  level: the device is then shown as not connected rather than as gone.
+
 ## The configuration
 
 The options dialog (TrafficMonitor → plugin settings → this plugin → "Options") lists the
@@ -108,7 +139,9 @@ devices the plugin found and lets the user:
 - give a device a name of their own ("办公耳机"), shown in the slot label, in the
   tooltip and in the options dialog instead of the name the driver reported,
 - ignore a device: an ignored device fills no slot and is in neither the tooltip nor the
-  list of the options dialog.
+  list of the options dialog,
+- bind a Fast Pair broadcast group to a name (see above), so that the left earbud, the
+  right earbud and the charging case of that device each get a slot.
 
 The configuration is written to `plugins\WDBatteryPlugin.ini` in the host's config
 directory and is read again when the host starts:
@@ -123,6 +156,9 @@ Alias1=bt:{57603A7F-AFD8-5153-981D-EB04A6B96838}=办公耳机
 
 [Ignored]
 Ignore1=hid:046D:B33A
+
+[FastPair]
+Source1=000000=Bose Open Earbuds Ultra
 ```
 
 - Without the file the plugin runs on its built-in default: slot 1 takes the first
@@ -168,9 +204,18 @@ Not implemented yet:
 
 | Feature | Ticket |
 | --- | --- |
-| Fast Pair broadcast (Bose left/right/case) | Fast Pair ticket |
 | 2.4 GHz drivers measured on real hardware (needs a receiver) | 2.4 GHz drivers ticket |
 | release zip and download page entry | release ticket |
+
+### 已实测但有保留（Fast Pair）
+
+The Fast Pair path is in the product and its parser is covered by
+`fast_pair_test.exe` with the advertisement samples that were measured on this machine
+(the Bose Open Earbuds Ultra). The end-to-end reading in the host is not claimed here:
+while the earbuds were connected to a phone they broadcast from an address the Windows
+Bluetooth stack did not hand to the watcher, so no advertisement arrived during the
+measurement. What is measured is the parser, the grouping over changing addresses and
+the three readings a bound group gives.
 
 ## The upstream regression sweep
 
@@ -180,10 +225,9 @@ upstream test suite with a MinGW-w64 toolchain, without GNU make.
 
 - The 87 tests the upstream Makefile wires, plus the upstream tests the Makefile leaves
   unwired (the source set of each is listed in `upstream-extra-tests.tsv`): 108 tests.
-- Four of them fail on this machine for reasons that have nothing to do with the plugin:
-  `composition_hit_test` and `update_win_test` (both need a desktop session or a
-  writable local app folder), `razer_connection_test` and `vgn_client_test` (the
-  upstream drivers changed under them). The same four fail on a pristine upstream clone,
-  so they are pre-existing, not a regression.
+- Three of them fail on this machine for reasons that have nothing to do with the plugin:
+  `update_win_test` (it needs a writable local app folder), `razer_connection_test` and
+  `vgn_client_test` (the upstream drivers changed under them). The same three fail on a
+  pristine upstream clone, so they are pre-existing, not a regression.
 - Two more are timing-sensitive and fail from run to run on both trees
   (`alienware_driver_test`, `audeze_driver_test`).
