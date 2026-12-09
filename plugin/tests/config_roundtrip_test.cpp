@@ -1,11 +1,12 @@
 // The configuration test.
 //
-// The slot bindings, the configuration text and the configuration file. Only what is
-// outside is asserted: what a binding round trip gives back, what a damaged file does, and
-// what happens when the file is not there.
+// The slot bindings, the names the user gave the devices, the devices they ignore, the
+// configuration text and the configuration file. Only what is outside is asserted: what
+// a configuration round trip gives back, what a damaged file does, and what happens when
+// the file is not there.
 
-#include "../binding_config.h"
 #include "../config_store.h"
+#include "../plugin_config.h"
 #include "../slot_model.h"
 
 #include <cassert>
@@ -28,13 +29,30 @@ std::filesystem::path TestDirectory(const wchar_t* name) {
 
 int main() {
     // 1. Round trip: what was written comes back the same.
-    SlotBindings bindings{};
-    bindings[0].device_key = L"bt:{57603A7F-AFD8-5153-981D-EB04A6B96838}";
-    bindings[3].device_key = L"hid:046D:B33A";
-    const std::wstring text = SerializeBindings(bindings);
-    SlotBindings parsed{};
-    assert(ParseBindings(text, parsed));
-    assert(parsed == bindings);
+    PluginConfig config;
+    config.slots[0].device_key = L"bt:{57603A7F-AFD8-5153-981D-EB04A6B96838}";
+    config.slots[3].device_key = L"hid:046D:B33A";
+    config.preferences.aliases[L"bt:{57603A7F-AFD8-5153-981D-EB04A6B96838}"] = L"办公耳机";
+    config.preferences.aliases[L"hid:046D:B33A"] = L"Mała mysz";
+    // The ignore list is kept sorted, so the entries are written in that order.
+    config.preferences.ignored.push_back(L"bt:{00000000-0000-0000-0000-000000000000}");
+    config.preferences.ignored.push_back(L"hid:046D:B33A");
+
+    const std::wstring text = SerializeConfig(config);
+    PluginConfig parsed;
+    assert(ParseConfig(text, parsed));
+    assert(parsed == config);
+    assert(parsed.slots == config.slots);
+    assert(parsed.preferences.aliases == config.preferences.aliases);
+    assert(parsed.preferences.ignored == config.preferences.ignored);
+
+    // The ignore list is sorted and without duplicates, so the order the user made the
+    // entries in does not matter.
+    PluginConfig unsorted = config;
+    std::swap(unsorted.preferences.ignored[0], unsorted.preferences.ignored[1]);
+    PluginConfig fromUnsorted;
+    assert(ParseConfig(SerializeConfig(unsorted), fromUnsorted));
+    assert(fromUnsorted.preferences.ignored == config.preferences.ignored);
 
     // 2. A broken line is skipped, an unknown field is ignored.
     const std::wstring damaged =
@@ -44,17 +62,26 @@ int main() {
         L"Slot99=nine\n"
         L"Unknown=whatever\n"
         L"Slot2=\n";
-    SlotBindings fromDamaged{};
-    assert(ParseBindings(damaged, fromDamaged));
-    assert(fromDamaged[0].device_key == L"bt:abc");
-    assert(fromDamaged[1].device_key.empty());
-    assert(fromDamaged[2].device_key.empty());
+    PluginConfig fromDamaged;
+    assert(ParseConfig(damaged, fromDamaged));
+    assert(fromDamaged.slots[0].device_key == L"bt:abc");
+    assert(fromDamaged.slots[1].device_key.empty());
+    assert(fromDamaged.slots[2].device_key.empty());
+
+    // An alias without a name is not an alias.
+    const std::wstring badAlias =
+        L"[Aliases]\n"
+        L"Alias1=bt:abc\n"
+        L"Alias2=bt:def=\n";
+    PluginConfig fromBadAlias;
+    assert(ParseConfig(badAlias, fromBadAlias));
+    assert(fromBadAlias.preferences.aliases.empty());
 
     // 3. Text without a configuration is not a configuration: the caller keeps the default.
-    SlotBindings empty{};
-    assert(!ParseBindings(L"nothing to see here\n", empty));
-    assert(empty == SlotBindings{});
-    assert(!ParseBindings(L"[Other]\nSlot1=x\n", empty));
+    PluginConfig empty;
+    assert(!ParseConfig(L"nothing to see here\n", empty));
+    assert(empty == PluginConfig{});
+    assert(!ParseConfig(L"[Other]\nSlot1=x\n", empty));
 
     // 4. A device fills one slot only: the slot it was in gives it up.
     SlotBindings exclusive{};
@@ -83,17 +110,17 @@ int main() {
     assert(!ec);
 
     const std::wstring path = ConfigFilePath(dir.wstring());
-    assert(SaveBindings(path, bindings));
-    SlotBindings fromFile{};
+    assert(SaveConfigFile(path, config));
+    PluginConfig fromFile;
     bool existed = false;
-    assert(LoadBindings(path, fromFile, existed));
+    assert(LoadConfigFile(path, fromFile, existed));
     assert(existed);
-    assert(fromFile == bindings);
+    assert(fromFile == config);
 
     // A missing file is not an error.
-    SlotBindings missing{};
+    PluginConfig missing;
     bool existed_missing = true;
-    assert(!LoadBindings(ConfigFilePath((dir / L"nothing").wstring()), missing, existed_missing));
+    assert(!LoadConfigFile(ConfigFilePath((dir / L"nothing").wstring()), missing, existed_missing));
     assert(!existed_missing);
 
     // A damaged file is read as far as it can be read.
@@ -101,11 +128,21 @@ int main() {
         std::ofstream file(dir / L"damaged.ini", std::ios::binary);
         file << "[Slots]\nSlot1=bt:ok\nthis line is broken\n";
     }
-    SlotBindings fromDamagedFile{};
+    PluginConfig fromDamagedFile;
     bool existed_damaged = false;
-    assert(LoadBindings((dir / L"damaged.ini").wstring(), fromDamagedFile, existed_damaged));
+    assert(LoadConfigFile((dir / L"damaged.ini").wstring(), fromDamagedFile, existed_damaged));
     assert(existed_damaged);
-    assert(fromDamagedFile[0].device_key == L"bt:ok");
+    assert(fromDamagedFile.slots[0].device_key == L"bt:ok");
+
+    // A file that holds nothing recognizable leaves the default alone.
+    {
+        std::ofstream file(dir / L"nothing.ini", std::ios::binary);
+        file << "just a note\n";
+    }
+    PluginConfig fromNothing;
+    bool existed_nothing = false;
+    assert(!LoadConfigFile((dir / L"nothing.ini").wstring(), fromNothing, existed_nothing));
+    assert(existed_nothing);
 
     std::filesystem::remove_all(dir, ec);
     std::puts("config_roundtrip_test: ok");

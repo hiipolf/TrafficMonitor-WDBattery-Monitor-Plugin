@@ -1,7 +1,5 @@
 #include "config_store.h"
 
-#include "binding_config.h"
-
 #include <windows.h>
 
 #include <filesystem>
@@ -26,12 +24,12 @@ std::string ToUtf8(const std::wstring& text) {
 
 std::wstring FromUtf8(const std::string& bytes) {
     if (bytes.empty()) return {};
-    const int size = MultiByteToWideChar(CP_UTF8, 0, bytes.c_str(), static_cast<int>(bytes.size()),
+    const int size = MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()),
                                          nullptr, 0);
     if (size <= 0) return {};
     std::wstring text;
     text.resize(static_cast<size_t>(size));
-    MultiByteToWideChar(CP_UTF8, 0, bytes.c_str(), static_cast<int>(bytes.size()), text.data(),
+    MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), text.data(),
                         size);
     return text;
 }
@@ -59,20 +57,22 @@ std::wstring PluginModuleDirectory() {
     return full.substr(0, slash);
 }
 
-bool LoadBindings(const std::wstring& path, SlotBindings& out, bool& existed) {
+bool LoadConfigFile(const std::wstring& path, PluginConfig& out, bool& existed) {
     existed = false;
-    out = SlotBindings{};
+    out = PluginConfig{};
     std::ifstream file(std::filesystem::path(path), std::ios::binary);
     if (!file) return false;
     existed = true;
     const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    SlotBindings parsed{};
-    if (ParseBindings(FromUtf8(bytes), parsed)) out = parsed;
+    PluginConfig parsed{};
+    // A file that holds nothing recognizable leaves the built-in default alone.
+    if (!ParseConfig(FromUtf8(bytes), parsed)) return false;
+    out = parsed;
     return true;
 }
 
-bool SaveBindings(const std::wstring& path, const SlotBindings& bindings) {
-    const std::string bytes = ToUtf8(SerializeBindings(bindings));
+bool SaveConfigFile(const std::wstring& path, const PluginConfig& config) {
+    const std::string bytes = ToUtf8(SerializeConfig(config));
     std::ofstream file(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
     if (!file) return false;
     file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));

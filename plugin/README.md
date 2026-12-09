@@ -9,7 +9,7 @@ that reuses the upstream portable core.
 | Layer | Where | What it does |
 | --- | --- | --- |
 | Plugin shell | `plugin/WDBatteryPlugin.*`, `plugin/WDBatteryItem.*` | The adapter the host talks to: item enumeration, ids, labels, value texts, tooltip, options-dialog entry, config directory. No business logic. |
-| Presentation core | `plugin/slot_model.*` | Pure: device readings + slot bindings → the texts of the eight slots. No Windows, no device, no host interface. |
+| Presentation core | `plugin/slot_model.*` | Pure: device readings + slot bindings + the device preferences (names and ignore list) → the texts of the eight slots and the tooltip. No Windows, no device, no host interface. |
 | Upstream core | `src/devices.cpp`, `src/hid.cpp`, `src/drivers/` | Device state, driver layer and protocol layer, reused as they are. |
 
 Three more pieces sit between the shell and the upstream core:
@@ -20,11 +20,12 @@ Three more pieces sit between the shell and the upstream core:
   next poll.
 - `plugin/device_provider.*` — reads the devices through the upstream layer and turns them
   into readings for the presentation core.
-- `plugin/binding_config.*`, `plugin/config_store.*` — the slot bindings as text and as a
+- `plugin/plugin_config.*`, `plugin/config_store.*` — the whole configuration (the slot
+  bindings, the names the user gave the devices, the devices they ignore) as text and as a
   file: the text form (a small INI) is pure, the file form lives in the host's plugin
   directory.
-- `plugin/options_dialog.*` — the options window the host opens: the devices it found and
-  one picker per slot.
+- `plugin/options_dialog.*` — the options window the host opens: the devices it found,
+  one picker per slot, a name field and an ignore switch per device.
 
 ## What is not compiled here
 
@@ -48,8 +49,8 @@ registry; the plugin never reads or writes them. The two never affect each other
 - `build_plugin/WDBatteryPlugin.dll` — the plugin (x64), the only export is
   `TMPluginGetInstance`.
 - `build_plugin/tests/presentation_core_test.exe` — the presentation core on its own.
-- `build_plugin/tests/config_roundtrip_test.exe` — the bindings, the configuration text and
-  the configuration file.
+- `build_plugin/tests/config_roundtrip_test.exe` — the configuration (bindings, names,
+  ignore list) as text and as a file.
 - `build_plugin/tests/options_dialog_test.exe` — the options window: it opens it, looks
   at the pickers and closes it again.
 - `build_plugin/tests/fake_host_test.exe` — the in-process fake host.
@@ -71,26 +72,39 @@ plugin build does not touch.
 The eight slot ids are the fixed strings `wdbm_slot_1` … `wdbm_slot_8`. They do not
 depend on the device, its name or the binding order.
 
-## The slot bindings
+## The configuration
 
 The options dialog (TrafficMonitor → plugin settings → this plugin → "Options") lists the
-devices the plugin found and lets the user put one of them into any of the eight slots.
-One slot holds one device: putting a device into a second slot gives it up in the first
-one.
+devices the plugin found and lets the user:
 
-The bindings are written to `plugins\WDBatteryPlugin.ini` in the host's config directory
-and are read again when the host starts:
+- put one of them into any of the eight slots (one slot holds one device: putting a device
+  into a second slot gives it up in the first one),
+- give a device a name of their own ("办公耳机"), shown in the slot label, in the
+  tooltip and in the options dialog instead of the name the driver reported,
+- ignore a device: an ignored device fills no slot and is in neither the tooltip nor the
+  list of the options dialog.
+
+The configuration is written to `plugins\WDBatteryPlugin.ini` in the host's config
+directory and is read again when the host starts:
 
 ```ini
 [Slots]
 Slot1=bt:{57603A7F-AFD8-5153-981D-EB04A6B96838}
 Slot2=hid:046D:B33A
+
+[Aliases]
+Alias1=bt:{57603A7F-AFD8-5153-981D-EB04A6B96838}=办公耳机
+
+[Ignored]
+Ignore1=hid:046D:B33A
 ```
 
 - Without the file the plugin runs on its built-in default: slot 1 takes the first
   Bluetooth device that reports a level.
 - A damaged line is skipped; the rest of the file is used.
 - An unknown field or section is ignored.
+- The ignore list is written sorted and without duplicates, so the order the entries were
+  made in does not matter.
 
 ## Status
 

@@ -4,7 +4,7 @@
 // configuration there and never touches the upstream app's registry settings.
 #pragma once
 
-#include "slot_model.h"
+#include "plugin_config.h"
 
 #include <string>
 
@@ -17,12 +17,13 @@ std::wstring ConfigFilePath(const std::wstring& config_dir);
 // plugin where its plugin directory is.
 std::wstring PluginModuleDirectory();
 
-// Reads the bindings from the file. existed says whether the file was there. A missing
-// file is not an error: the caller keeps the built-in default. A damaged file is read as
-// far as it can be read.
-bool LoadBindings(const std::wstring& path, SlotBindings& out, bool& existed);
+// Reads the configuration from the file. The return value says whether the file held a
+// recognizable configuration: only then does the configuration replace the built-in
+// default. existed says whether the file was there at all. A missing file is not an
+// error. A damaged file is read as far as it can be read.
+bool LoadConfigFile(const std::wstring& path, PluginConfig& out, bool& existed);
 
-// Writes the bindings to the file.
-bool SaveBindings(const std::wstring& path, const SlotBindings& bindings);
+// Writes the configuration to the file.
+bool SaveConfigFile(const std::wstring& path, const PluginConfig& config);
 
 }  // namespace wdbm

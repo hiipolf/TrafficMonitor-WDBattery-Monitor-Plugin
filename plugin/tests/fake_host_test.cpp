@@ -9,7 +9,7 @@
 
 #include "../PluginInterface.h"
 #include "../WDBatteryPlugin.h"
-#include "../binding_config.h"
+#include "../plugin_config.h"
 #include "../config_store.h"
 #include "../poll_worker.h"
 #include "../slot_model.h"
@@ -58,7 +58,8 @@ Enumeration EnumerateLikeHost(ITMPlugin* plugin) {
 }
 
 const wchar_t* kEmDash = L"—";
-const wchar_t* kDeviceKey = L"bt:test-mouse";
+const wchar_t* kDeviceKey = L"bt:a-mouse";
+const wchar_t* kHeadsetKey = L"bt:b-headset";
 
 // The eight items: the count is fixed, the ids are unique, every text is there.
 void CheckItemContract(ITMPlugin* plugin, const wchar_t* expected_first_value) {
@@ -100,7 +101,8 @@ void CheckItemContract(ITMPlugin* plugin, const wchar_t* expected_first_value) {
     Check(plugin->GetTooltipInfo() != nullptr, "the plugin returns a tooltip");
 }
 
-// The fake device reader: one Bluetooth mouse that reports a level.
+// The fake device reader: a Bluetooth mouse and a Bluetooth headset that both report a
+// level.
 std::vector<wdbm::DeviceReading> FakeDevices() {
     ++g_fake_polls;
     std::vector<wdbm::DeviceReading> readings;
@@ -111,6 +113,13 @@ std::vector<wdbm::DeviceReading> FakeDevices() {
     mouse.category = wdbm::Category::Mouse;
     mouse.percent = 80;
     readings.push_back(mouse);
+    wdbm::DeviceReading headset;
+    headset.key = kHeadsetKey;
+    headset.name = L"Bluetooth Headset";
+    headset.source = wdbm::Source::Bluetooth;
+    headset.category = wdbm::Category::Headset;
+    headset.percent = 55;
+    readings.push_back(headset);
     return readings;
 }
 
@@ -235,12 +244,13 @@ int wmain(int argc, wchar_t** argv) {
     Check(std::filesystem::exists(config_path), "the changed binding is written to the file");
 
     // The file holds the binding, and the device fills only the slot the user chose.
-    wdbm::SlotBindings from_file{};
+    wdbm::PluginConfig from_file{};
     bool existed = false;
-    wdbm::LoadBindings(config_path, from_file, existed);
-    Check(existed && from_file[0].device_key.empty() && from_file[1].device_key == kDeviceKey,
+    wdbm::LoadConfigFile(config_path, from_file, existed);
+    Check(existed && from_file.slots[0].device_key.empty() &&
+              from_file.slots[1].device_key == kDeviceKey,
           "the configuration file holds the binding in the slot the user chose");
-    Check(plugin.Bindings() == from_file, "the plugin holds the bindings of the file");
+    Check(plugin.Bindings() == from_file.slots, "the plugin holds the bindings of the file");
 
     // The host reads the new binding: slot 2 shows the device, slot 1 is empty again.
     api->DataRequired();
@@ -257,6 +267,55 @@ int wmain(int argc, wchar_t** argv) {
           "the binding survives a restart of the host");
     Check(std::wstring(api->GetItem(1)->GetItemValueText()) == L"80%",
           "the device is shown in its slot after a restart of the host");
+
+    // 5. The name the user gave a device and the devices the user ignores.
+    plugin.SetOptionsDialogForTesting([&plugin](void*) {
+        wdbm::OptionsDialogResult result;
+        result.accepted = true;
+        result.bindings = plugin.Bindings();
+        // The user puts the headset into a slot and ignores it at the same time.
+        result.bindings[2].device_key = kHeadsetKey;
+        result.preferences.aliases[kDeviceKey] = L"办公耳机";
+        result.preferences.ignored.push_back(kHeadsetKey);
+        return result;
+    });
+    Check(api->ShowOptionsDialog(nullptr) == ITMPlugin::OR_OPTION_CHANGED,
+          "a dialog that names a device and ignores another returns OR_OPTION_CHANGED");
+
+    // The slot shows the name the user gave, not the name the driver reported.
+    api->DataRequired();
+    Check(std::wstring(api->GetItem(1)->GetItemLableText()) == L"办公耳机",
+          "a device with an alias is shown under that alias");
+    const std::wstring tooltip = api->GetTooltipInfo();
+    Check(tooltip.find(L"办公耳机") != std::wstring::npos,
+          "the tooltip shows the alias of the device");
+    Check(tooltip.find(L"Bluetooth Mouse") == std::wstring::npos,
+          "the tooltip does not show the original name of an aliased device");
+
+    // The ignored device fills no slot, even though a slot is bound to it.
+    Check(std::wstring(api->GetItem(2)->GetItemValueText()) == kEmDash,
+          "an ignored device fills no slot");
+    Check(tooltip.find(L"Headset") == std::wstring::npos,
+          "an ignored device is not in the tooltip");
+
+    // The alias and the ignore list are in the configuration file.
+    wdbm::PluginConfig with_names{};
+    bool existed_names = false;
+    wdbm::LoadConfigFile(config_path, with_names, existed_names);
+    Check(existed_names && with_names.preferences.aliases[kDeviceKey] == L"办公耳机",
+          "the configuration file holds the name the user gave a device");
+    Check(existed_names && with_names.preferences.ignored.size() == 1 &&
+              with_names.preferences.ignored[0] == kHeadsetKey,
+          "the configuration file holds the devices the user ignores");
+
+    // A restart of the host: the alias and the ignore list still hold.
+    plugin.SetOptionsDialogForTesting(nullptr);
+    Check(plugin.ReloadConfig(), "the configuration file is read again");
+    api->DataRequired();
+    Check(std::wstring(api->GetItem(1)->GetItemLableText()) == L"办公耳机",
+          "the alias survives a restart of the host");
+    Check(std::wstring(api->GetItem(2)->GetItemValueText()) == kEmDash,
+          "the ignored device still fills no slot after a restart of the host");
 
     // A damaged configuration file does not break the plugin.
     {
