@@ -45,12 +45,12 @@ void CWDBatteryPlugin::DataRequired() {
     if (!m_config_loaded && !m_auto_bound && snapshot.has_reading) {
         const SlotBindings bindings = AutoBindings(snapshot.devices);
         if (!bindings[0].device_key.empty()) {
-            m_bindings = bindings;
+            m_config.slots = bindings;
             m_auto_bound = true;
         }
     }
 
-    m_slots = BuildSlotStates(snapshot.devices, m_bindings);
+    m_slots = BuildSlotStates(snapshot.devices, m_config.slots, m_config.preferences);
 }
 
 const wchar_t* CWDBatteryPlugin::GetInfo(PluginInfoIndex index) {
@@ -64,7 +64,7 @@ const wchar_t* CWDBatteryPlugin::GetInfo(PluginInfoIndex index) {
     case TMI_COPYRIGHT:
         return L"Copyright (C) 2026 hiipolf。基于 GPL-3.0 项目 Wireless-Device-Battery-Monitor (krisgfx9) 移植。";
     case TMI_VERSION:
-        return L"0.3.0";
+        return L"0.4.0";
     case TMI_URL:
         return L"https://github.com/hiipolf/TrafficMonitor-WDBattery-Monitor-Plugin";
     default:
@@ -74,21 +74,10 @@ const wchar_t* CWDBatteryPlugin::GetInfo(PluginInfoIndex index) {
 }
 
 const wchar_t* CWDBatteryPlugin::GetTooltipInfo() {
-    // Plugin-level tooltip: one text for the whole plugin, not one per slot.
+    // Plugin-level tooltip: one text for the whole plugin, not one per slot. A device the
+    // user ignores fills no slot, so it is not in here either.
     static std::wstring tooltip;
-    tooltip.clear();
-    for (int i = 0; i < kSlotCount; ++i) {
-        const SlotState& state = m_slots[i];
-        if (!state.bound) continue;
-        if (!tooltip.empty()) tooltip += L"\n";
-        tooltip += SlotLabelText(state, i);
-        tooltip += L"  ";
-        tooltip += SlotValueText(state);
-        tooltip += L"  ";
-        tooltip += CategoryText(state.category);
-        tooltip += L"  ";
-        tooltip += SourceText(state.source);
-    }
+    tooltip = SlotTooltipText(m_slots);
     return tooltip.c_str();
 }
 
@@ -120,18 +109,24 @@ ITMPlugin::OptionReturn CWDBatteryPlugin::ShowOptionsDialog(void* hParent) {
         context.request_poll = [this]() {
             if (m_worker) m_worker->RequestPoll();
         };
-        context.initial_bindings = m_bindings;
+        context.initial_bindings = EffectiveBindings();
+        context.base_bindings = m_config.slots;
+        context.initial_preferences = m_config.preferences;
         result = ShowOptionsDialogWindow(hParent, context);
     }
 
     if (!result.accepted) return OR_OPTION_UNCHANGED;
-    if (result.bindings == m_bindings) return OR_OPTION_UNCHANGED;
 
-    m_bindings = result.bindings;
+    PluginConfig updated;
+    updated.slots = result.bindings;
+    updated.preferences = result.preferences;
+    if (updated == m_config) return OR_OPTION_UNCHANGED;
+
+    m_config = updated;
     m_config_loaded = true;  // the user's choice replaces the built-in default
     m_auto_bound = true;
     if (!SaveConfig()) {
-        MessageBoxW(nullptr, L"绑定已更改，但配置文件无法写入，重启宿主后可能丢失。",
+        MessageBoxW(nullptr, L"设置已更改，但配置文件无法写入，重启宿主后可能丢失。",
                     L"WDBattery 无线设备电量", MB_OK | MB_ICONWARNING);
     }
     return OR_OPTION_CHANGED;
@@ -141,6 +136,14 @@ const SlotState& CWDBatteryPlugin::SlotStateAt(int index) const {
     static const SlotState kEmpty;
     if (index < 0 || index >= kSlotCount) return kEmpty;
     return m_slots[index];
+}
+
+SlotBindings CWDBatteryPlugin::EffectiveBindings() const {
+    SlotBindings bindings = m_config.slots;
+    for (int i = 0; i < kSlotCount; ++i) {
+        if (IsIgnored(m_config.preferences, bindings[i].device_key)) bindings[i].device_key.clear();
+    }
+    return bindings;
 }
 
 std::vector<DeviceReading> CWDBatteryPlugin::DevicesForDialog() const {
@@ -175,12 +178,12 @@ std::wstring CWDBatteryPlugin::ConfigPath() const {
 void CWDBatteryPlugin::LoadConfig() {
     const std::wstring path = ConfigPath();
     if (path.empty()) return;
-    SlotBindings bindings{};
+    PluginConfig config;
     bool existed = false;
-    if (!LoadBindings(path, bindings, existed)) return;  // no file: the built-in default stays
+    // No file, or a file that holds nothing recognizable: the built-in default stays.
+    if (!LoadConfigFile(path, config, existed)) return;
     m_config_path = path;
-    if (!existed) return;
-    m_bindings = bindings;
+    m_config = config;
     m_config_loaded = true;
     m_auto_bound = true;
 }
@@ -189,7 +192,7 @@ bool CWDBatteryPlugin::SaveConfig() {
     const std::wstring path = ConfigPath();
     if (path.empty()) return false;
     m_config_path = path;
-    return SaveBindings(path, m_bindings);
+    return SaveConfigFile(path, m_config);
 }
 
 }  // namespace wdbm

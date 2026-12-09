@@ -1,7 +1,8 @@
 // Presentation core unit test.
 //
 // Asserts what the host sees, not how the core is written: the four value texts, the
-// provisional binding and the slots that stay empty. No Windows, no device, no host.
+// provisional binding, the slots that stay empty, the name the user gave a device and
+// the devices the user ignores. No Windows, no device, no host.
 
 #include "../slot_model.h"
 
@@ -72,8 +73,11 @@ int main() {
     assert(bindings[0].device_key == L"bt:bbb");
     for (int i = 1; i < kSlotCount; ++i) assert(bindings[i].device_key.empty());
 
+    DevicePreferences preferences;
+
     // The eight slot states: slot 1 shows the bound device, the others stay empty.
-    const std::array<SlotState, kSlotCount> states = BuildSlotStates(devices, bindings);
+    const std::array<SlotState, kSlotCount> states =
+        BuildSlotStates(devices, bindings, preferences);
     assert(states[0].bound && states[0].name == L"Bluetooth Mouse");
     assert(states[0].source == Source::Bluetooth);
     assert(SlotValueText(states[0]) == L"100%");
@@ -84,18 +88,67 @@ int main() {
 
     // A bound device that the snapshot does not hold: bound, but without a level.
     const std::array<SlotBinding, kSlotCount> gone = { SlotBinding{ L"bt:zzz" } };
-    const std::array<SlotState, kSlotCount> goneStates = BuildSlotStates(devices, gone);
+    const std::array<SlotState, kSlotCount> goneStates =
+        BuildSlotStates(devices, gone, preferences);
     assert(goneStates[0].bound);
     assert(SlotValueText(goneStates[0]) == L"?");
 
     // A device without a level shows the "?" form, not the empty marker.
     const std::array<SlotBinding, kSlotCount> noLevel = { SlotBinding{ L"bt:ccc" } };
-    const std::array<SlotState, kSlotCount> noLevelStates = BuildSlotStates(devices, noLevel);
+    const std::array<SlotState, kSlotCount> noLevelStates =
+        BuildSlotStates(devices, noLevel, preferences);
     assert(SlotValueText(noLevelStates[0]) == L"?");
 
     // The label of a bound slot is the device name, of an empty slot the slot number.
     assert(SlotLabelText(states[0], 0) == L"Bluetooth Mouse");
     assert(SlotLabelText(states[3], 3) == L"Slot 4");
+
+    // The name the user gave a device wins over the name the driver reported.
+    DevicePreferences named;
+    named.aliases[L"bt:bbb"] = L"办公耳机";
+    const std::array<SlotState, kSlotCount> namedStates =
+        BuildSlotStates(devices, bindings, named);
+    assert(namedStates[0].name == L"办公耳机");
+    assert(SlotLabelText(namedStates[0], 0) == L"办公耳机");
+    assert(DisplayName(named, devices[1]) == L"办公耳机");
+
+    // A device without an alias keeps the name the driver reported.
+    assert(DisplayName(named, devices[2]) == L"Headphones");
+
+    // The tooltip shows the alias, not the original name.
+    const std::wstring tooltip = SlotTooltipText(namedStates);
+    assert(tooltip.find(L"办公耳机") != std::wstring::npos);
+    assert(tooltip.find(L"Bluetooth Mouse") == std::wstring::npos);
+
+    // The alias is shown even while the device is not in the snapshot.
+    DevicePreferences named_absent;
+    named_absent.aliases[L"bt:zzz"] = L"办公耳机";
+    const std::array<SlotBinding, kSlotCount> absent = { SlotBinding{ L"bt:zzz" } };
+    const std::array<SlotState, kSlotCount> absentStates =
+        BuildSlotStates(devices, absent, named_absent);
+    assert(absentStates[0].bound);
+    assert(absentStates[0].name == L"办公耳机");
+
+    // An ignored device fills no slot, even when a slot is bound to it.
+    DevicePreferences ignored;
+    ignored.ignored.push_back(L"bt:bbb");
+    assert(IsIgnored(ignored, L"bt:bbb"));
+    assert(!IsIgnored(ignored, L"bt:ccc"));
+    const std::array<SlotState, kSlotCount> ignoredStates =
+        BuildSlotStates(devices, bindings, ignored);
+    assert(!ignoredStates[0].bound);
+    assert(SlotValueText(ignoredStates[0]) == L"—");
+    assert(SlotTooltipText(ignoredStates).find(L"Bluetooth Mouse") == std::wstring::npos);
+
+    // An ignored device that the user bound to a slot by mistake does not show up
+    // either.
+    const std::array<SlotBinding, kSlotCount> both = { SlotBinding{ L"bt:bbb" },
+                                                       SlotBinding{ L"bt:aaa" } };
+    const std::array<SlotState, kSlotCount> bothStates =
+        BuildSlotStates(devices, both, ignored);
+    assert(!bothStates[0].bound);
+    assert(bothStates[1].bound);
+    assert(bothStates[1].name == L"USB mouse");
 
     std::puts("presentation_core_test: ok");
     return 0;

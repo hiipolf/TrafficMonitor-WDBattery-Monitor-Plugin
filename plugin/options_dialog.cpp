@@ -14,13 +14,29 @@ constexpr wchar_t kWindowClass[] = L"WDBatteryOptionsDialog";
 constexpr UINT_PTR kRefreshTimer = 1;
 constexpr int kTimerIntervalMs = 500;
 constexpr int kRefreshButtonId = 1001;
+constexpr int kDeviceListId = 101;
+constexpr int kAliasEditId = 102;
+constexpr int kIgnoreCheckId = 103;
+constexpr int kFirstSlotComboId = 200;
+
+struct DeviceRow {
+    DeviceReading device;
+    std::wstring alias;
+    bool ignored = false;
+    bool connected = true;
+};
 
 struct DialogState {
     OptionsDialogContext context;
     OptionsDialogResult result;
+    std::vector<DeviceRow> rows;
     std::array<HWND, kSlotCount> combos{};
+    HWND device_list = nullptr;
+    HWND alias_edit = nullptr;
+    HWND ignore_check = nullptr;
     HWND status = nullptr;
-    std::vector<DeviceReading> devices;
+    int selected = -1;
+    bool updating = false;
     std::vector<std::wstring> keys;  // the key of every combo item; "" is the unbound entry
 };
 
@@ -32,22 +48,64 @@ void SetControlFont(HWND control) {
     if (control) SendMessageW(control, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
 }
 
-std::wstring DeviceLabel(const DeviceReading& device) {
-    SlotState state;
-    state.bound = true;
-    state.percent = device.percent;
-    state.charging = device.charging;
-    std::wstring label = device.name.empty() ? std::wstring(L"(未命名设备)") : device.name;
-    label += L"  ·  ";
-    label += SourceText(device.source);
-    label += L"  ·  ";
-    label += CategoryText(device.category);
-    label += L"  ·  ";
-    label += SlotValueText(state);
-    return label;
+// The title of a device in the list: the name the user gave it, otherwise the name the
+// driver reported.
+std::wstring RowTitle(const DeviceRow& row) {
+    std::wstring title = row.alias.empty() ? row.device.name : row.alias;
+    if (title.empty()) title = L"(未命名设备)";
+    if (row.ignored) title += L"  (已忽略)";
+    if (!row.connected) title += L"  (未连接)";
+    return title;
 }
 
-// Puts the devices into the combos, keeping the selection of every slot.
+// The row of a device key, or -1.
+int FindRow(const DialogState& state, const std::wstring& key) {
+    for (size_t i = 0; i < state.rows.size(); ++i) {
+        if (state.rows[i].device.key == key) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// Puts the devices into the list, keeping the selection on the same device.
+void RebuildDeviceList(DialogState* state) {
+    std::wstring selected_key;
+    if (state->selected >= 0 && state->selected < static_cast<int>(state->rows.size())) {
+        selected_key = state->rows[state->selected].device.key;
+    }
+    state->updating = true;
+    SendMessageW(state->device_list, LB_RESETCONTENT, 0, 0);
+    for (const DeviceRow& row : state->rows) {
+        const std::wstring title = RowTitle(row);
+        SendMessageW(state->device_list, LB_ADDSTRING, 0, (LPARAM)title.c_str());
+    }
+    int selection = selected_key.empty() ? -1 : FindRow(*state, selected_key);
+    if (selection < 0 && !state->rows.empty()) selection = 0;
+    if (selection >= 0) {
+        SendMessageW(state->device_list, LB_SETCURSEL, selection, 0);
+        state->selected = selection;
+    } else {
+        state->selected = -1;
+    }
+    state->updating = false;
+}
+
+// Puts the selected device into the alias field and the ignore switch.
+void ShowSelectedRow(DialogState* state) {
+    state->updating = true;
+    if (state->selected < 0 || state->selected >= static_cast<int>(state->rows.size())) {
+        SetWindowTextW(state->alias_edit, L"");
+        SendMessageW(state->ignore_check, BM_SETCHECK, BST_UNCHECKED, 0);
+        state->updating = false;
+        return;
+    }
+    const DeviceRow& row = state->rows[state->selected];
+    SetWindowTextW(state->alias_edit, row.alias.c_str());
+    SendMessageW(state->ignore_check, BM_SETCHECK, row.ignored ? BST_CHECKED : BST_UNCHECKED, 0);
+    state->updating = false;
+}
+
+// Puts the devices into the slot pickers, keeping the choice of every slot. A device the
+// user ignores is not offered.
 void RebuildCombos(DialogState* state) {
     std::array<std::wstring, kSlotCount> selected{};
     for (int i = 0; i < kSlotCount; ++i) {
@@ -59,14 +117,23 @@ void RebuildCombos(DialogState* state) {
 
     state->keys.clear();
     state->keys.push_back(L"");  // the unbound entry
-    for (const DeviceReading& device : state->devices) state->keys.push_back(device.key);
+    for (const DeviceRow& row : state->rows) {
+        if (row.ignored) continue;
+        state->keys.push_back(row.device.key);
+    }
 
     for (int i = 0; i < kSlotCount; ++i) {
         SendMessageW(state->combos[i], CB_RESETCONTENT, 0, 0);
         SendMessageW(state->combos[i], CB_ADDSTRING, 0, (LPARAM)L"（未绑定）");
-        for (const DeviceReading& device : state->devices) {
-            const std::wstring label = DeviceLabel(device);
-            SendMessageW(state->combos[i], CB_ADDSTRING, 0, (LPARAM)label.c_str());
+        for (const DeviceRow& row : state->rows) {
+            if (row.ignored) continue;
+            std::wstring title = row.alias.empty() ? row.device.name : row.alias;
+            if (title.empty()) title = L"(未命名设备)";
+            title += L"  ·  ";
+            title += SourceText(row.device.source);
+            title += L"  ·  ";
+            title += CategoryText(row.device.category);
+            SendMessageW(state->combos[i], CB_ADDSTRING, 0, (LPARAM)title.c_str());
         }
         int selection = 0;
         for (size_t k = 0; k < state->keys.size(); ++k) {
@@ -79,32 +146,62 @@ void RebuildCombos(DialogState* state) {
     }
 }
 
-// Reads the devices of the latest snapshot and updates the combos when they changed.
+// Reads the devices of the latest snapshot and updates the list when they changed.
 void RefreshDevices(DialogState* state) {
     const std::vector<DeviceReading> devices =
         state->context.get_devices ? state->context.get_devices() : std::vector<DeviceReading>();
 
-    std::vector<std::wstring> labels;
-    labels.reserve(devices.size());
-    for (const DeviceReading& device : devices) labels.push_back(DeviceLabel(device));
-
-    bool changed = labels.size() != state->devices.size();
-    if (!changed) {
-        for (size_t i = 0; i < labels.size(); ++i) {
-            if (labels[i] != DeviceLabel(state->devices[i])) {
+    bool changed = false;
+    for (const DeviceReading& device : devices) {
+        const int index = FindRow(*state, device.key);
+        if (index < 0) {
+            DeviceRow row;
+            row.device = device;
+            const auto alias = state->context.initial_preferences.aliases.find(device.key);
+            if (alias != state->context.initial_preferences.aliases.end()) row.alias = alias->second;
+            row.ignored = IsIgnored(state->context.initial_preferences, device.key);
+            row.connected = true;
+            state->rows.push_back(row);
+            changed = true;
+        } else {
+            DeviceRow& row = state->rows[index];
+            if (row.device.name != device.name || row.device.source != device.source ||
+                row.device.category != device.category || !row.connected) {
                 changed = true;
+            }
+            row.device = device;
+            row.connected = true;
+        }
+    }
+    // A device that is not in the snapshot any more stays in the list, without a level.
+    for (DeviceRow& row : state->rows) {
+        if (FindRow(*state, row.device.key) < 0) continue;
+    }
+    for (DeviceRow& row : state->rows) {
+        bool present = false;
+        for (const DeviceReading& device : devices) {
+            if (device.key == row.device.key) {
+                present = true;
                 break;
             }
         }
+        if (!present && row.connected) {
+            row.connected = false;
+            changed = true;
+        }
     }
-    state->devices = devices;
-    if (changed) RebuildCombos(state);
+
+    if (changed) {
+        RebuildDeviceList(state);
+        RebuildCombos(state);
+        ShowSelectedRow(state);
+    }
 
     const std::wstring status = L"已发现 " + std::to_wstring(devices.size()) + L" 个设备";
     if (state->status) SetWindowTextW(state->status, status.c_str());
 }
 
-// Reads the combos and hands the choices back to the shell.
+// Reads the pickers and the device list and hands the choices back to the shell.
 void Apply(DialogState* state) {
     std::array<std::wstring, kSlotCount> wanted{};
     std::array<bool, kSlotCount> touched{};
@@ -115,8 +212,22 @@ void Apply(DialogState* state) {
                         : std::wstring();
         touched[i] = wanted[i] != state->context.initial_bindings[i].device_key;
     }
+
+    DevicePreferences preferences;
+    for (const DeviceRow& row : state->rows) {
+        const std::wstring alias = aliases::Trim(row.alias);
+        if (!alias.empty() && aliases::ValidName(alias)) {
+            preferences.aliases[row.device.key] = alias;
+        }
+        if (row.ignored) preferences.ignored.push_back(row.device.key);
+    }
+    std::sort(preferences.ignored.begin(), preferences.ignored.end());
+    preferences.ignored.erase(std::unique(preferences.ignored.begin(), preferences.ignored.end()),
+                              preferences.ignored.end());
+
     state->result.accepted = true;
-    state->result.bindings = ApplySlotChoices(state->context.initial_bindings, wanted, touched);
+    state->result.bindings = ApplySlotChoices(state->context.base_bindings, wanted, touched);
+    state->result.preferences = preferences;
 }
 
 LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -134,41 +245,66 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const int dpi = GetDpiForWindow(hwnd);
             auto scale = [dpi](int value) { return MulDiv(value, dpi, 96); };
 
-            HWND title = CreateWindowExW(0, L"STATIC", L"把设备指派给槽位：",
-                                        WS_CHILD | WS_VISIBLE, scale(16), scale(14), scale(200), scale(20),
-                                        hwnd, nullptr, inst, nullptr);
-            SetControlFont(title);
+            HWND devices_title = CreateWindowExW(0, L"STATIC", L"设备",
+                                                 WS_CHILD | WS_VISIBLE, scale(16), scale(10), scale(120), scale(18),
+                                                 hwnd, nullptr, inst, nullptr);
+            SetControlFont(devices_title);
+            state->device_list = CreateWindowExW(0, L"LISTBOX", L"",
+                                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY,
+                                                 scale(16), scale(32), scale(250), scale(268),
+                                                 hwnd, (HMENU)(INT_PTR)kDeviceListId, inst, nullptr);
+            SetControlFont(state->device_list);
+
+            HWND alias_title = CreateWindowExW(0, L"STATIC", L"别名（留空表示用设备原名）",
+                                               WS_CHILD | WS_VISIBLE, scale(282), scale(10), scale(240), scale(18),
+                                               hwnd, nullptr, inst, nullptr);
+            SetControlFont(alias_title);
+            state->alias_edit = CreateWindowExW(0, L"EDIT", L"",
+                                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                                scale(282), scale(32), scale(330), scale(22),
+                                                hwnd, (HMENU)(INT_PTR)kAliasEditId, inst, nullptr);
+            SetControlFont(state->alias_edit);
+            state->ignore_check = CreateWindowExW(0, L"BUTTON", L"忽略该设备（不占用任何槽位）",
+                                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                                  scale(282), scale(62), scale(300), scale(22),
+                                                  hwnd, (HMENU)(INT_PTR)kIgnoreCheckId, inst, nullptr);
+            SetControlFont(state->ignore_check);
+
+            HWND slots_title = CreateWindowExW(0, L"STATIC", L"槽位",
+                                                WS_CHILD | WS_VISIBLE, scale(282), scale(94), scale(120), scale(18),
+                                                hwnd, nullptr, inst, nullptr);
+            SetControlFont(slots_title);
 
             for (int i = 0; i < kSlotCount; ++i) {
-                const int y = scale(44 + i * 28);
+                const int y = scale(116 + i * 28);
                 const std::wstring label = L"槽位 " + std::to_wstring(i + 1);
                 HWND text = CreateWindowExW(0, L"STATIC", label.c_str(),
-                                            WS_CHILD | WS_VISIBLE, scale(16), y, scale(70), scale(20),
+                                            WS_CHILD | WS_VISIBLE, scale(282), y, scale(64), scale(20),
                                             hwnd, nullptr, inst, nullptr);
                 SetControlFont(text);
                 HWND combo = CreateWindowExW(0, L"COMBOBOX", L"",
                                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
-                                            scale(92), y - scale(3), scale(390), scale(240),
-                                            hwnd, (HMENU)(INT_PTR)(200 + i), inst, nullptr);
+                                            scale(350), y - scale(3), scale(262), scale(220),
+                                            hwnd, (HMENU)(INT_PTR)(kFirstSlotComboId + i), inst, nullptr);
                 SetControlFont(combo);
                 state->combos[i] = combo;
             }
 
             state->status = CreateWindowExW(0, L"STATIC", L"",
-                                            WS_CHILD | WS_VISIBLE, scale(16), scale(276), scale(300), scale(20),
+                                            WS_CHILD | WS_VISIBLE, scale(16), scale(308), scale(300), scale(18),
                                             hwnd, nullptr, inst, nullptr);
             SetControlFont(state->status);
 
             HWND refresh = CreateWindowExW(0, L"BUTTON", L"刷新设备",
-                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP, scale(16), scale(306), scale(90), scale(28),
+                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP, scale(16), scale(334), scale(90), scale(26),
                                            hwnd, (HMENU)(INT_PTR)kRefreshButtonId, inst, nullptr);
             HWND ok = CreateWindowExW(0, L"BUTTON", L"确定",
                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                                      scale(276), scale(306), scale(90), scale(28),
+                                      scale(396), scale(334), scale(90), scale(26),
                                       hwnd, (HMENU)(INT_PTR)IDOK, inst, nullptr);
             HWND cancel = CreateWindowExW(0, L"BUTTON", L"取消",
                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                                          scale(376), scale(306), scale(90), scale(28),
+                                          scale(496), scale(334), scale(90), scale(26),
                                           hwnd, (HMENU)(INT_PTR)IDCANCEL, inst, nullptr);
             SetControlFont(refresh);
             SetControlFont(ok);
@@ -186,6 +322,7 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case WM_COMMAND: {
             const int id = LOWORD(wp);
+            const int notification = HIWORD(wp);
             if (id == IDOK) {
                 Apply(state);
                 DestroyWindow(hwnd);
@@ -197,6 +334,34 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (id == kRefreshButtonId) {
                 if (state->context.request_poll) state->context.request_poll();
+                return 0;
+            }
+            if (id == kDeviceListId && notification == LBN_SELCHANGE) {
+                const int selection = static_cast<int>(SendMessageW(state->device_list, LB_GETCURSEL, 0, 0));
+                if (selection != state->selected) {
+                    state->selected = selection;
+                    ShowSelectedRow(state);
+                }
+                return 0;
+            }
+            if (id == kAliasEditId && notification == EN_CHANGE) {
+                if (!state->updating && state->selected >= 0 &&
+                    state->selected < static_cast<int>(state->rows.size())) {
+                    wchar_t buffer[256]{};
+                    GetWindowTextW(state->alias_edit, buffer, 256);
+                    state->rows[state->selected].alias = buffer;
+                    RebuildDeviceList(state);
+                }
+                return 0;
+            }
+            if (id == kIgnoreCheckId && notification == BN_CLICKED) {
+                if (!state->updating && state->selected >= 0 &&
+                    state->selected < static_cast<int>(state->rows.size())) {
+                    const LRESULT checked = SendMessageW(state->ignore_check, BM_GETCHECK, 0, 0);
+                    state->rows[state->selected].ignored = (checked == BST_CHECKED);
+                    RebuildDeviceList(state);
+                    RebuildCombos(state);
+                }
                 return 0;
             }
             break;
@@ -227,8 +392,8 @@ OptionsDialogResult ShowOptionsDialogWindow(void* hParent, const OptionsDialogCo
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return {};
 
     const int dpi = owner ? GetDpiForWindow(owner) : 96;
-    const int width = MulDiv(500, dpi, 96);
-    const int height = MulDiv(360, dpi, 96);
+    const int width = MulDiv(640, dpi, 96);
+    const int height = MulDiv(400, dpi, 96);
     POINT cursor{};
     GetCursorPos(&cursor);
     HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);

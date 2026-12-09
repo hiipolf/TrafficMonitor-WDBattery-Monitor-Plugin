@@ -4,6 +4,15 @@
 
 namespace wdbm {
 
+bool IsIgnored(const DevicePreferences& preferences, const std::wstring& device_key) {
+    return std::find(preferences.ignored.begin(), preferences.ignored.end(), device_key) !=
+           preferences.ignored.end();
+}
+
+std::wstring DisplayName(const DevicePreferences& preferences, const DeviceReading& device) {
+    return aliases::DisplayName(preferences.aliases, device.key, device.name);
+}
+
 const wchar_t* SlotId(int index) {
     static const wchar_t* kIds[kSlotCount] = {
         L"wdbm_slot_1", L"wdbm_slot_2", L"wdbm_slot_3", L"wdbm_slot_4",
@@ -52,23 +61,47 @@ SlotBindings ApplySlotChoices(const SlotBindings& current,
 }
 
 std::array<SlotState, kSlotCount> BuildSlotStates(const std::vector<DeviceReading>& devices,
-                                                   const SlotBindings& bindings) {
+                                                   const SlotBindings& bindings,
+                                                   const DevicePreferences& preferences) {
     std::array<SlotState, kSlotCount> states{};
     for (int index = 0; index < kSlotCount; ++index) {
         SlotState& state = states[index];
         const std::wstring& key = bindings[index].device_key;
         if (key.empty()) continue;  // unbound slot: it shows the empty marker
+        if (IsIgnored(preferences, key)) continue;  // an ignored device fills no slot
         state.bound = true;
+
+        // The alias of a device is shown even while the device is not in the snapshot.
+        const auto alias = preferences.aliases.find(key);
+        if (alias != preferences.aliases.end()) state.name = alias->second;
+
         auto it = std::find_if(devices.begin(), devices.end(),
                                [&](const DeviceReading& d) { return d.key == key; });
         if (it == devices.end()) continue;  // bound, but this poll did not see it: no level
-        state.name = it->name;
+        if (state.name.empty()) state.name = it->name;
         state.source = it->source;
         state.category = it->category;
         state.percent = it->percent;
         state.charging = it->charging;
     }
     return states;
+}
+
+std::wstring SlotTooltipText(const std::array<SlotState, kSlotCount>& states) {
+    std::wstring tooltip;
+    for (int i = 0; i < kSlotCount; ++i) {
+        const SlotState& state = states[i];
+        if (!state.bound) continue;
+        if (!tooltip.empty()) tooltip += L"\n";
+        tooltip += SlotLabelText(state, i);
+        tooltip += L"  ";
+        tooltip += SlotValueText(state);
+        tooltip += L"  ";
+        tooltip += CategoryText(state.category);
+        tooltip += L"  ";
+        tooltip += SourceText(state.source);
+    }
+    return tooltip;
 }
 
 SlotBindings AutoBindings(const std::vector<DeviceReading>& devices) {

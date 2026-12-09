@@ -8,6 +8,7 @@
 #include "PluginInterface.h"
 #include "WDBatteryItem.h"
 #include "options_dialog.h"
+#include "plugin_config.h"
 #include "poll_worker.h"
 #include "slot_model.h"
 
@@ -35,8 +36,15 @@ public:
     // The state of one slot, as the host last read it.
     const SlotState& SlotStateAt(int index) const;
 
-    // The bindings of the eight slots.
-    const SlotBindings& Bindings() const { return m_bindings; }
+    // The configuration of the plugin: the slot bindings, the names the user gave the
+    // devices and the devices they ignore.
+    const PluginConfig& Config() const { return m_config; }
+
+    // The slot bindings as they are stored.
+    const SlotBindings& Bindings() const { return m_config.slots; }
+
+    // The bindings as they are shown: a device the user ignores fills no slot.
+    SlotBindings EffectiveBindings() const;
 
     // The devices of the latest snapshot, for the options dialog.
     std::vector<DeviceReading> DevicesForDialog() const;
@@ -62,8 +70,8 @@ private:
     std::wstring m_config_dir;
     std::wstring m_config_path;
     bool m_config_loaded = false;
-    SlotBindings m_bindings{};
     bool m_auto_bound = false;
+    PluginConfig m_config{};
     std::array<SlotState, kSlotCount> m_slots{};
     std::array<CWDBatteryItem, kSlotCount> m_items{};
     std::unique_ptr<PollWorker> m_worker;

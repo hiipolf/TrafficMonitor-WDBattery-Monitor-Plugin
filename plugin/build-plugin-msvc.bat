@@ -52,7 +52,7 @@ echo Built build_plugin\WDBatteryPlugin.dll
 rem The presentation core test: the core alone, no Windows and no device.
 cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
     /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
-    /I plugin ^
+    /I plugin /I src ^
     /c plugin\slot_model.cpp plugin\tests\presentation_core_test.cpp /Fobuild_plugin\tests\ || exit /b 1
 link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
     build_plugin\tests\slot_model.obj build_plugin\tests\presentation_core_test.obj ^
@@ -62,10 +62,10 @@ echo Built build_plugin\tests\presentation_core_test.exe
 rem The configuration test: the bindings, the configuration text and the configuration file.
 cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
     /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_UNICODE /DUNICODE ^
-    /I plugin ^
+    /I plugin /I src ^
     /c plugin\tests\config_roundtrip_test.cpp /Fobuild_plugin\tests\ || exit /b 1
 link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
-    build_plugin\slot_model.obj build_plugin\binding_config.obj build_plugin\config_store.obj ^
+    build_plugin\slot_model.obj build_plugin\plugin_config.obj build_plugin\config_store.obj ^
     build_plugin\tests\config_roundtrip_test.obj ^
     /OUT:build_plugin\tests\config_roundtrip_test.exe || exit /b 1
 echo Built build_plugin\tests\config_roundtrip_test.exe
@@ -73,7 +73,7 @@ echo Built build_plugin\tests\config_roundtrip_test.exe
 rem The options dialog test: opens the dialog and looks inside it.
 cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
     /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_UNICODE /DUNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
-    /I plugin ^
+    /I plugin /I src ^
     /c plugin\tests\options_dialog_test.cpp /Fobuild_plugin\tests\ || exit /b 1
 link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
     build_plugin\slot_model.obj build_plugin\options_dialog.obj build_plugin\tests\options_dialog_test.obj ^
