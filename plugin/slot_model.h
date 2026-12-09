@@ -1,39 +1,75 @@
-// Presentation core for the eight slots.
+// Presentation core.
 //
-// Everything here is a pure function of its input: no device I/O, no Windows calls, no
-// globals. The host reads these texts on its own threads, so the presentation core must
-// never block and must never touch a device (ADR 0001).
+// Turns device readings and slot bindings into the texts the host shows. Pure: no device
+// I/O, no Windows calls, no host interface, no globals. The host reads these texts on its
+// own threads, so this layer must never block and must never touch a device (ADR 0001).
 #pragma once
 
+#include <array>
 #include <string>
+#include <vector>
 
 namespace wdbm {
 
-// The plugin exposes exactly eight fixed slots (ADR 0002). The host freezes the item set
-// when it enumerates the plugin, so the count is part of the contract, not a setting.
 inline constexpr int kSlotCount = 8;
 
-// A slot is unbound until the user binds a device to it in the options dialog.
-// Until then it shows the empty marker and never polls anything.
+// The category of a device (an attribute of the slot binding, not of the device itself).
+enum class Category { Other, Mouse, Headset, Keyboard, Gamepad, Phone, Microphone, Speaker };
+
+// Where a reading came from.
+enum class Source { Unknown, Bluetooth, Receiver, Cable, FastPair, Hid };
+
+// One device reading, as the snapshot holds it.
+struct DeviceReading {
+    std::wstring key;                  // stable identity of the device across polls
+    std::wstring name;                 // display name
+    Source source = Source::Unknown;
+    Category category = Category::Other;
+    int percent = -1;                  // 0..100, -1 = the device answered but the level is unknown
+    bool charging = false;
+    bool connected = true;
+};
+
+// Which device fills a slot. An empty key means the slot is unbound.
+struct SlotBinding {
+    std::wstring device_key;
+};
+
+// What one slot shows.
 struct SlotState {
     bool bound = false;
     bool charging = false;
-    int percent = -1;             // 0..100, -1 = unknown
-    std::wstring name;            // display name of the bound device
+    int percent = -1;
+    std::wstring name;
+    Source source = Source::Unknown;
+    Category category = Category::Other;
 };
 
-// Slot id of a slot index, e.g. L"wdbm_slot_1". Fixed strings: the id does not depend on
-// the bound device, its name or the order the user bound them in.
-// Returns nullptr when the index is out of range.
+// The id of a slot. Fixed strings: the id does not depend on the bound device, its name or
+// the order the user bound them in.
 const wchar_t* SlotId(int index);
 
-// Value text of a slot: L"—" when unbound or unknown, L"?", L"82%" or L"\u26a182%".
+// The four value texts: "82%", "⚡82%", "—" (unbound slot), "?" (bound, no level).
 std::wstring SlotValueText(const SlotState& state);
 
-// Label text of a slot: the device name once bound, otherwise the slot number.
+// The label of a slot: the device name once bound, otherwise the slot number.
 std::wstring SlotLabelText(const SlotState& state, int index);
 
 // Fixed sample text; the host uses it to size the display area.
 const wchar_t* SlotValueSampleText();
+
+// The eight slot states for a snapshot and a set of bindings. A slot whose binding names a
+// device that the snapshot does not hold stays bound, with no level: that is the "?" case.
+std::array<SlotState, kSlotCount> BuildSlotStates(const std::vector<DeviceReading>& devices,
+                                                   const std::array<SlotBinding, kSlotCount>& bindings);
+
+// The provisional binding used before the options dialog exists: slot 1 takes the first
+// Bluetooth device that reports a level. Candidates are ordered by key, so the choice does
+// not change between polls. Slot bindings the user makes later replace this.
+std::array<SlotBinding, kSlotCount> AutoBindings(const std::vector<DeviceReading>& devices);
+
+// The source and the category as they are shown in the tooltip.
+std::wstring SourceText(Source source);
+std::wstring CategoryText(Category category);
 
 }  // namespace wdbm

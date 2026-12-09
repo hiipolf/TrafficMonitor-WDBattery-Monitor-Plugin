@@ -1,5 +1,5 @@
 @echo off
-rem Builds WDBatteryPlugin.dll (the TrafficMonitor plugin) and its fake-host test.
+rem Builds WDBatteryPlugin.dll (the TrafficMonitor plugin) and the two tests.
 rem Same toolchain as the upstream build-msvc.bat: Visual Studio 2019 or newer with the
 rem "Desktop development with C++" workload. Run it from any prompt.
 rem
@@ -49,7 +49,29 @@ link.exe /nologo /DLL /SUBSYSTEM:WINDOWS /OPT:REF ^
     /OUT:build_plugin\WDBatteryPlugin.dll || exit /b 1
 echo Built build_plugin\WDBatteryPlugin.dll
 
-rem The fake-host test: the same objects, plus a test main.
+rem The presentation core test: the core alone, no Windows and no device.
+cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
+    /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
+    /I plugin ^
+    /c plugin\slot_model.cpp plugin\tests\presentation_core_test.cpp /Fobuild_plugin\tests\ || exit /b 1
+link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
+    build_plugin\tests\slot_model.obj build_plugin\tests\presentation_core_test.obj ^
+    /OUT:build_plugin\tests\presentation_core_test.exe || exit /b 1
+echo Built build_plugin\tests\presentation_core_test.exe
+
+rem The real-device probe: reads the devices once and prints them (development tool).
+cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
+    /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_UNICODE /DUNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
+    /I src /I src\drivers /I plugin ^
+    /c plugin\tests\real_device_probe.cpp /Fobuild_plugin\tests\ || exit /b 1
+link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
+    build_plugin\*.obj build_plugin\tests\real_device_probe.obj ^
+    hid.lib setupapi.lib cfgmgr32.lib ole32.lib oleaut32.lib comctl32.lib gdi32.lib user32.lib shell32.lib advapi32.lib ^
+    runtimeobject.lib ws2_32.lib winhttp.lib bcrypt.lib version.lib bluetoothapis.lib d3d11.lib dxgi.lib d2d1.lib dcomp.lib dwmapi.lib ^
+    /OUT:build_plugin\tests\real_device_probe.exe || exit /b 1
+echo Built build_plugin\tests\real_device_probe.exe
+
+rem The fake-host test: the same objects as the DLL, plus a test main.
 cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
     /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_UNICODE /DUNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
     /I src /I src\drivers /I plugin ^

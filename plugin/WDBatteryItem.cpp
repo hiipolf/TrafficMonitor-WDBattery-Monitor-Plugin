@@ -25,7 +25,8 @@ const wchar_t* CWDBatteryItem::GetItemLableText() const {
 }
 
 const wchar_t* CWDBatteryItem::GetItemValueText() const {
-    // Reads the snapshot only: the host calls this often, so it must never poll a device.
+    // Reads the snapshot the background poller produced: the host calls this often, so it
+    // must never poll a device.
     if (m_plugin == nullptr) return L"";
     m_value_text = SlotValueText(m_plugin->SlotStateAt(m_index));
     return m_value_text.c_str();
