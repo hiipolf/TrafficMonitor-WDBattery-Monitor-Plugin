@@ -105,3 +105,23 @@ link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
     runtimeobject.lib ws2_32.lib winhttp.lib bcrypt.lib version.lib bluetoothapis.lib d3d11.lib dxgi.lib d2d1.lib dcomp.lib dwmapi.lib ^
     /OUT:build_plugin\tests\fake_host_test.exe || exit /b 1
 echo Built build_plugin\tests\fake_host_test.exe
+
+rem The source-map test: the texts the upstream drivers report and the source they map to.
+cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
+    /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_UNICODE /DUNICODE ^
+    /I plugin /I src ^
+    /c plugin\source_map.cpp plugin\tests\source_map_test.cpp /Fobuild_plugin\tests\ || exit /b 1
+link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
+    build_plugin\tests\source_map.obj build_plugin\tests\source_map_test.obj ^
+    /OUT:build_plugin\tests\source_map_test.exe || exit /b 1
+echo Built build_plugin\tests\source_map_test.exe
+
+rem The DLL load test: the host contract on the built DLL and the driver set inside it.
+cl.exe /nologo /std:c++17 /permissive- /O2 /EHsc /utf-8 /W3 /MT ^
+    /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /D_UNICODE /DUNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
+    /I src /I src\drivers /I plugin ^
+    /c plugin\tests\dll_load_test.cpp /Fobuild_plugin\tests\ || exit /b 1
+link.exe /nologo /SUBSYSTEM:CONSOLE /OPT:REF ^
+    build_plugin\tests\dll_load_test.obj ^
+    /OUT:build_plugin\tests\dll_load_test.exe || exit /b 1
+echo Built build_plugin\tests\dll_load_test.exe
