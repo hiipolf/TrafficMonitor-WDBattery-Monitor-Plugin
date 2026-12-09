@@ -4,6 +4,7 @@
 
 #include "config_store.h"
 #include "device_provider.h"
+#include "fast_pair_dialog.h"
 
 #include <chrono>
 
@@ -112,7 +113,8 @@ const wchar_t* CWDBatteryPlugin::GetTooltipInfo() {
 void CWDBatteryPlugin::OnInitialize(ITrafficMonitor* pApp) {
     m_app = pApp;
     if (!m_worker) {
-        PollFunction poll = m_poll_override ? m_poll_override : PollDevices;
+        PollFunction poll = m_poll_override;
+        if (!poll) poll = [this]() { return PollDevices(FastPairBindings()); };
         m_worker = std::make_unique<PollWorker>(poll, m_interval_ms, m_timeout_ms);
         m_worker->Start();
     }
@@ -140,6 +142,10 @@ ITMPlugin::OptionReturn CWDBatteryPlugin::ShowOptionsDialog(void* hParent) {
         context.initial_bindings = EffectiveBindings();
         context.base_bindings = m_config.slots;
         context.initial_preferences = m_config.preferences;
+        context.initial_fast_pair = m_config.fast_pair;
+        context.open_fast_pair = [this](void* hwnd, const std::vector<FastPairBinding>& current) {
+            return ShowFastPairDialogWindow(hwnd, current).bindings;
+        };
         result = ShowOptionsDialogWindow(hParent, context);
     }
 
@@ -148,15 +154,19 @@ ITMPlugin::OptionReturn CWDBatteryPlugin::ShowOptionsDialog(void* hParent) {
     PluginConfig updated;
     updated.slots = result.bindings;
     updated.preferences = result.preferences;
+    updated.fast_pair = result.fast_pair;
     if (updated == m_config) return OR_OPTION_UNCHANGED;
 
     m_config = updated;
     m_config_loaded = true;  // the user's choice replaces the built-in default
     m_auto_bound = true;
+    SetFastPairBindings(updated.fast_pair);
     if (!SaveConfig()) {
         MessageBoxW(nullptr, L"设置已更改，但配置文件无法写入，重启宿主后可能丢失。",
                     L"WDBattery 无线设备电量", MB_OK | MB_ICONWARNING);
     }
+    // The new devices have to show up in the snapshot without waiting for the next poll.
+    if (m_worker) m_worker->RequestPoll();
     return OR_OPTION_CHANGED;
 }
 
@@ -214,6 +224,17 @@ void CWDBatteryPlugin::LoadConfig() {
     m_config = config;
     m_config_loaded = true;
     m_auto_bound = true;
+    SetFastPairBindings(config.fast_pair);
+}
+
+std::vector<FastPairBinding> CWDBatteryPlugin::FastPairBindings() const {
+    std::lock_guard<std::mutex> lock(m_fast_pair_mutex);
+    return m_fast_pair;
+}
+
+void CWDBatteryPlugin::SetFastPairBindings(std::vector<FastPairBinding> bindings) {
+    std::lock_guard<std::mutex> lock(m_fast_pair_mutex);
+    m_fast_pair = std::move(bindings);
 }
 
 bool CWDBatteryPlugin::SaveConfig() {

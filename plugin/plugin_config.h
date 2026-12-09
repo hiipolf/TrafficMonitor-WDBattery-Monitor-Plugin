@@ -5,9 +5,11 @@
 // own configuration in the registry; neither side writes the other's.
 #pragma once
 
+#include "fast_pair.h"
 #include "slot_model.h"
 
 #include <string>
+#include <vector>
 
 namespace wdbm {
 
@@ -15,11 +17,14 @@ namespace wdbm {
 struct PluginConfig {
     SlotBindings slots{};
     DevicePreferences preferences{};
+    // The names the user gave the Fast Pair broadcast groups. A group without a name is
+    // not shown: the user has to say which device it is, once.
+    std::vector<FastPairBinding> fast_pair{};
 };
 
 inline bool operator==(const PluginConfig& a, const PluginConfig& b) {
     return a.slots == b.slots && a.preferences.aliases == b.preferences.aliases &&
-           a.preferences.ignored == b.preferences.ignored;
+           a.preferences.ignored == b.preferences.ignored && a.fast_pair == b.fast_pair;
 }
 
 // The INI text of the configuration:
@@ -32,6 +37,9 @@ inline bool operator==(const PluginConfig& a, const PluginConfig& b) {
 //
 //   [Ignored]
 //   Ignore1=bt:{C4BE8B0A-1234-5678-9ABC-DEF012345678}
+//
+//   [FastPair]
+//   Source1=000000=Bose Open Earbuds Ultra
 std::wstring SerializeConfig(const PluginConfig& config);
 
 // Reads the INI text of the configuration. A line that cannot be read is skipped, an

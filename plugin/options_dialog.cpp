@@ -14,6 +14,7 @@ constexpr wchar_t kWindowClass[] = L"WDBatteryOptionsDialog";
 constexpr UINT_PTR kRefreshTimer = 1;
 constexpr int kTimerIntervalMs = 500;
 constexpr int kRefreshButtonId = 1001;
+constexpr int kFastPairButtonId = 1002;
 constexpr int kDeviceListId = 101;
 constexpr int kAliasEditId = 102;
 constexpr int kIgnoreCheckId = 103;
@@ -38,6 +39,7 @@ struct DialogState {
     int selected = -1;
     bool updating = false;
     std::vector<std::wstring> keys;  // the key of every combo item; "" is the unbound entry
+    std::vector<FastPairBinding> fast_pair;  // the names the user gave the broadcast groups
 };
 
 DialogState* State(HWND hwnd) {
@@ -228,6 +230,7 @@ void Apply(DialogState* state) {
     state->result.accepted = true;
     state->result.bindings = ApplySlotChoices(state->context.base_bindings, wanted, touched);
     state->result.preferences = preferences;
+    state->result.fast_pair = state->fast_pair;
 }
 
 LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -298,6 +301,9 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             HWND refresh = CreateWindowExW(0, L"BUTTON", L"刷新设备",
                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP, scale(16), scale(334), scale(90), scale(26),
                                            hwnd, (HMENU)(INT_PTR)kRefreshButtonId, inst, nullptr);
+            HWND fast_pair = CreateWindowExW(0, L"BUTTON", L"Fast Pair 广播…",
+                                             WS_CHILD | WS_VISIBLE | WS_TABSTOP, scale(116), scale(334), scale(140), scale(26),
+                                             hwnd, (HMENU)(INT_PTR)kFastPairButtonId, inst, nullptr);
             HWND ok = CreateWindowExW(0, L"BUTTON", L"确定",
                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
                                       scale(396), scale(334), scale(90), scale(26),
@@ -307,6 +313,7 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                           scale(496), scale(334), scale(90), scale(26),
                                           hwnd, (HMENU)(INT_PTR)IDCANCEL, inst, nullptr);
             SetControlFont(refresh);
+            SetControlFont(fast_pair);
             SetControlFont(ok);
             SetControlFont(cancel);
 
@@ -334,6 +341,12 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (id == kRefreshButtonId) {
                 if (state->context.request_poll) state->context.request_poll();
+                return 0;
+            }
+            if (id == kFastPairButtonId) {
+                if (state->context.open_fast_pair) {
+                    state->fast_pair = state->context.open_fast_pair(hwnd, state->fast_pair);
+                }
                 return 0;
             }
             if (id == kDeviceListId && notification == LBN_SELCHANGE) {
@@ -408,6 +421,7 @@ OptionsDialogResult ShowOptionsDialogWindow(void* hParent, const OptionsDialogCo
 
     DialogState state;
     state.context = context;
+    state.fast_pair = context.initial_fast_pair;
     HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW, kWindowClass,
                                   L"WDBattery 无线设备电量 · 选项", WS_CAPTION | WS_SYSMENU | WS_POPUP,
                                   x, y, width, height, owner, nullptr, inst, &state);

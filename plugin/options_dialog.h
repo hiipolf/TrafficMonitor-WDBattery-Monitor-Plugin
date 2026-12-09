@@ -6,6 +6,7 @@
 // as the upstream app's own dialogs: no resource file.
 #pragma once
 
+#include "fast_pair.h"
 #include "slot_model.h"
 
 #include <array>
@@ -20,6 +21,8 @@ struct OptionsDialogResult {
     bool accepted = false;
     SlotBindings bindings;
     DevicePreferences preferences;
+    // The names the user gave the Fast Pair broadcast groups.
+    std::vector<FastPairBinding> fast_pair;
 };
 
 // What the dialog needs from the plugin.
@@ -36,6 +39,11 @@ struct OptionsDialogContext {
     SlotBindings base_bindings;
     // The names the user gave the devices and the devices they ignore.
     DevicePreferences initial_preferences;
+    // The names the user gave the Fast Pair broadcast groups.
+    std::vector<FastPairBinding> initial_fast_pair;
+    // Opens the Fast Pair dialog and returns the new names. The dialog starts from the
+    // names it is given and keeps them when the user cancels the sub-dialog.
+    std::function<std::vector<FastPairBinding>(void*, const std::vector<FastPairBinding>&)> open_fast_pair;
 };
 
 // Shows the dialog and waits for the user. hParent is the host's main window.

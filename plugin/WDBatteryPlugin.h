@@ -7,6 +7,7 @@
 
 #include "PluginInterface.h"
 #include "WDBatteryItem.h"
+#include "fast_pair.h"
 #include "options_dialog.h"
 #include "plugin_config.h"
 #include "poll_worker.h"
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -50,6 +52,11 @@ public:
     // The devices of the latest snapshot, for the options dialog.
     std::vector<DeviceReading> DevicesForDialog() const;
 
+    // The names the user gave the Fast Pair broadcast groups. The poll worker reads them
+    // from its own thread, so they are handed over under a lock.
+    std::vector<FastPairBinding> FastPairBindings() const;
+    void SetFastPairBindings(std::vector<FastPairBinding> bindings);
+
     // Test seam: the tests replace the device reader with a fake one, so the test never
     // touches a real device. Call before OnInitialize.
     void SetPollFunctionForTesting(PollFunction poll);
@@ -73,6 +80,8 @@ private:
     bool m_config_loaded = false;
     bool m_auto_bound = false;
     PluginConfig m_config{};
+    mutable std::mutex m_fast_pair_mutex;
+    std::vector<FastPairBinding> m_fast_pair;
     std::array<SlotState, kSlotCount> m_slots{};
     LastReadTimes m_last_read{};         // when each device was last read
     std::uint64_t m_last_snapshot_tick = 0;  // the snapshot the last read times came from
