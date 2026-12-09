@@ -20,6 +20,7 @@ namespace wdbm {
 // The latest poll result.
 struct Snapshot {
     std::uint64_t tick = 0;          // monotonic tick the snapshot was published at
+    std::chrono::system_clock::time_point published_at{};  // the wall clock time of that poll
     std::vector<DeviceReading> devices;
     bool timed_out = false;          // the last poll did not finish within its deadline
     bool has_reading = false;        // at least one poll finished

@@ -50,6 +50,7 @@ unsigned PollWorker::PollCount() const {
 void PollWorker::Publish(const std::vector<DeviceReading>& devices, bool timed_out) {
     std::lock_guard<std::mutex> lock(mutex_);
     latest_.tick = NowMs();
+    latest_.published_at = std::chrono::system_clock::now();
     latest_.devices = devices;
     latest_.timed_out = timed_out;
     latest_.has_reading = !timed_out;
@@ -59,6 +60,7 @@ void PollWorker::PublishTimeout() {
     // The poll did not answer in time: the devices stay bound, but their level is unknown.
     std::lock_guard<std::mutex> lock(mutex_);
     latest_.tick = NowMs();
+    latest_.published_at = std::chrono::system_clock::now();
     latest_.timed_out = true;
     for (DeviceReading& d : latest_.devices) {
         d.percent = -1;

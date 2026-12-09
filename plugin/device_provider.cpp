@@ -51,6 +51,7 @@ std::vector<DeviceReading> PollDevices() {
         r.percent = s.percent;
         r.charging = s.charging;
         r.connected = s.connected;
+        r.asleep = s.asleep;
         readings.push_back(std::move(r));
     }
     return readings;

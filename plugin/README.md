@@ -72,6 +72,28 @@ plugin build does not touch.
 The eight slot ids are the fixed strings `wdbm_slot_1` … `wdbm_slot_8`. They do not
 depend on the device, its name or the binding order.
 
+## The tooltip
+
+The host shows one tooltip for the whole plugin, not one per slot: one line per bound
+slot, with the name the user gave the device, the category, the source, the level, the
+charging state, the time of the last read and how fresh that reading is. A slot without
+a device is not in the tooltip.
+
+```
+办公耳机  耳机  蓝牙 GATT  55%  充电中  19:22:31  新鲜
+```
+
+The freshness follows the upstream policy (`src/reading_freshness.h`, reused as it is):
+only a connected, awake device that reports a level refreshes its timestamp, so a device
+that goes quiet keeps the reading it had and that reading ages.
+
+| Freshness | When |
+| --- | --- |
+| 新鲜 | the device was read recently |
+| 偏旧 | the reading is two poll intervals old or more (at least three minutes) |
+| 陈旧 | the reading is three poll intervals old or more (at least ten minutes) |
+| 未知 | the device was never read |
+
 ## The configuration
 
 The options dialog (TrafficMonitor → plugin settings → this plugin → "Options") lists the

@@ -13,6 +13,7 @@
 #include "slot_model.h"
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -73,6 +74,8 @@ private:
     bool m_auto_bound = false;
     PluginConfig m_config{};
     std::array<SlotState, kSlotCount> m_slots{};
+    LastReadTimes m_last_read{};         // when each device was last read
+    std::uint64_t m_last_snapshot_tick = 0;  // the snapshot the last read times came from
     std::array<CWDBatteryItem, kSlotCount> m_items{};
     std::unique_ptr<PollWorker> m_worker;
     PollFunction m_poll_override;
