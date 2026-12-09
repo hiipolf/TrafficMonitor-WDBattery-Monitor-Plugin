@@ -1,0 +1,21 @@
+arbiter_driver_test	src/drivers/arbiter.cpp src/drivers/lamzu.cpp
+atk_keyboard_driver_test	src/drivers/atk_keyboard.cpp
+atk_zero_driver_test	src/drivers/atk_bitmouse.cpp
+aula_headset_driver_test	src/drivers/aula_headset.cpp
+endgame_driver_test	src/drivers/endgame.cpp
+gamesir_sapjoy_driver_test	src/drivers/gamesir_sapjoy.cpp src/drivers/gamesir_sapjoy_protocol.cpp
+gamesir_sapjoy_protocol_test	src/drivers/gamesir_sapjoy_protocol.cpp
+json_output_test	
+kysona_fb40_test	src/drivers/kysona.cpp
+nothing_ear_protocol_test	
+phonelink_protocol_test	
+pressplay_icarus_test	src/drivers/pressplay_icarus.cpp
+raigor_driver_test	src/drivers/raigor.cpp
+razer_connection_test	src/drivers/razer.cpp
+receiver_frames_test	
+semico_driver_test	src/drivers/semico.cpp
+sinowealth_receiver_test	src/drivers/sinowealth_receiver.cpp
+sonix_driver_test	src/drivers/sonix.cpp
+steelseries_driver_test	src/drivers/steelseries.cpp
+vgn_client_test	src/drivers/vgn_client.cpp src/drivers/vgn_protocol.cpp
+vgn_protocol_test	src/drivers/vgn_protocol.cpp

@@ -9,7 +9,7 @@ that reuses the upstream portable core.
 | Layer | Where | What it does |
 | --- | --- | --- |
 | Plugin shell | `plugin/WDBatteryPlugin.*`, `plugin/WDBatteryItem.*` | The adapter the host talks to: item enumeration, ids, labels, value texts, tooltip, options-dialog entry, config directory. No business logic. |
-| Presentation core | `plugin/slot_model.*` | Pure: device readings + slot bindings + the device preferences (names and ignore list) → the texts of the eight slots and the tooltip. No Windows, no device, no host interface. |
+| Presentation core | `plugin/slot_model.*`, `plugin/source_map.*` | Pure: device readings + slot bindings + the device preferences (names and ignore list) → the texts of the eight slots and the tooltip. No Windows, no device, no host interface. |
 | Upstream core | `src/devices.cpp`, `src/hid.cpp`, `src/drivers/` | Device state, driver layer and protocol layer, reused as they are. |
 
 Three more pieces sit between the shell and the upstream core:
@@ -54,6 +54,10 @@ registry; the plugin never reads or writes them. The two never affect each other
 - `build_plugin/tests/options_dialog_test.exe` — the options window: it opens it, looks
   at the pickers and closes it again.
 - `build_plugin/tests/fake_host_test.exe` — the in-process fake host.
+- `build_plugin/tests/source_map_test.exe` — the channel texts the upstream drivers
+  report and the source the plugin shows for each of them.
+- `build_plugin/tests/dll_load_test.exe` — loads the built DLL the way the host does
+  and looks at the driver set inside it.
 - `build_plugin/tests/real_device_probe.exe` — a development tool that reads the devices
   of this machine once and prints them.
 
@@ -130,24 +134,56 @@ Ignore1=hid:046D:B33A
 
 ## Status
 
-Already tested on this machine (Windows 11, x64):
+Two lines: the channels and drivers that were measured on a real device, and the ones
+that are ported into the product but could not be measured here.
 
-| Device | Source | Reading |
-| --- | --- | --- |
-| UGREEN BLE Mouse | Bluetooth (the level Windows reports) | 80% |
+### 已实测的通道与驱动
 
-Ported, not tested here (this machine has no 2.4 GHz receiver):
+Measured on this machine (Windows 11, x64):
 
-| Device family | Source |
-| --- | --- |
-| Logitech, SteelSeries, Razer, Corsair receivers | 2.4 GHz receiver |
-| Generic USB HID battery usage | USB HID |
+| 通道 | 驱动 | 设备 | 实测读数 |
+| --- | --- | --- | --- |
+| 蓝牙 GATT | 上游 Bluetooth 驱动（Windows 电量） | UGREEN BLE Mouse | 80% |
+
+### 移植未实测（2.4 GHz）
+
+Ported into the plugin product, but not measured here: this machine has no 2.4 GHz
+receiver and no USB HID battery device. The acceptance of this batch is therefore "the
+drivers are in the product, the plugin loads and polls without crashing" — a measured
+level is not claimed.
+
+| 驱动 | 通道 | 上游驱动文件 | 在插件产物里的凭据 |
+| --- | --- | --- | --- |
+| Logitech（HID++：Unifying / Bolt / LIGHTSPEED / G435 / G735） | 2.4 GHz 接收器 | `src/drivers/logitech.cpp`, `logitech_g435_0adf.cpp`, `logitech_g435_jieli.cpp`, `logitech_g735.cpp` | DLL 内含 `logi:` 键前缀与 "Logitech receiver"、"LIGHTSPEED" 通道文本 |
+| SteelSeries（Arctis 系列、底座） | 2.4 GHz 接收器 / 底座 | `src/drivers/steelseries.cpp`, `steelseries_elite.cpp` | DLL 内含 `steelseries:` 键前缀与 "UWB base station"、"Base station" 通道文本 |
+| Razer | 2.4 GHz 接收器 | `src/drivers/razer.cpp`, `razer_headset.cpp` | DLL 内含 `razer:` 键前缀与 "Razer receiver" 通道文本 |
+| Corsair | 2.4 GHz 接收器 | `src/drivers/corsair.cpp` | DLL 内含 `corsair:` 键前缀与 "Corsair receiver" 通道文本 |
+| 通用 HID 电池 usage（page 0x06/usage 0x20 与 page 0x85/usage 0x65） | USB HID | `src/drivers/generic.cpp` | DLL 内含 `hid:` 键前缀与 "HID" 通道文本 |
+
+The channel texts above are what the upstream drivers report; the plugin maps them to the
+sources it shows (2.4 GHz 接收器 / 蓝牙 GATT / USB 线缆 / USB HID). The mapping lives in
+`plugin/source_map.cpp` and is covered by `source_map_test.exe`.
 
 Not implemented yet:
 
 | Feature | Ticket |
 | --- | --- |
-| device aliases, ignore list | aliases / ignore list ticket |
 | Fast Pair broadcast (Bose left/right/case) | Fast Pair ticket |
-| 2.4 GHz vendor drivers, verified on real hardware | 2.4 GHz drivers ticket |
+| 2.4 GHz drivers measured on real hardware (needs a receiver) | 2.4 GHz drivers ticket |
 | release zip and download page entry | release ticket |
+
+## The upstream regression sweep
+
+The upstream tree of this fork is byte-identical to upstream, so the plugin cannot have
+broken it. `run-upstream-tests.sh` (in the repository root) proves it: it replays the
+upstream test suite with a MinGW-w64 toolchain, without GNU make.
+
+- The 87 tests the upstream Makefile wires, plus the upstream tests the Makefile leaves
+  unwired (the source set of each is listed in `upstream-extra-tests.tsv`): 108 tests.
+- Four of them fail on this machine for reasons that have nothing to do with the plugin:
+  `composition_hit_test` and `update_win_test` (both need a desktop session or a
+  writable local app folder), `razer_connection_test` and `vgn_client_test` (the
+  upstream drivers changed under them). The same four fail on a pristine upstream clone,
+  so they are pre-existing, not a regression.
+- Two more are timing-sensitive and fail from run to run on both trees
+  (`alienware_driver_test`, `audeze_driver_test`).

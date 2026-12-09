@@ -1,4 +1,5 @@
 #include "device_provider.h"
+#include "source_map.h"
 #include "upstream_seam.h"
 
 #include "devices.h"
@@ -8,16 +9,6 @@
 namespace wdbm {
 
 namespace {
-
-// The upstream "via" text tells where a reading came from.
-Source SourceFromVia(const std::wstring& via) {
-    if (via == L"Bluetooth") return Source::Bluetooth;
-    if (via == L"HID") return Source::Hid;
-    if (via.find(L"2.4 GHz") != std::wstring::npos) return Source::Receiver;
-    if (via.find(L"Fast Pair") != std::wstring::npos) return Source::FastPair;
-    if (via.find(L"USB") != std::wstring::npos) return Source::Cable;
-    return Source::Unknown;
-}
 
 Category CategoryFromKind(DeviceKind kind) {
     switch (kind) {
