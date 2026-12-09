@@ -41,6 +41,9 @@ public:
     // The latest snapshot; a copy, so the caller never sees a half-written one.
     Snapshot Latest() const;
 
+    // Asks for a poll right away instead of waiting for the interval.
+    void RequestPoll();
+
     // How many polls were started (the tests use it to prove that the host triggers none).
     unsigned PollCount() const;
 
@@ -56,6 +59,7 @@ private:
     std::condition_variable wake_;
     std::thread worker_;
     std::atomic<bool> stop_{ false };
+    std::atomic<bool> poll_requested_{ false };
     std::atomic<unsigned> poll_count_{ 0 };
     Snapshot latest_;
 };
