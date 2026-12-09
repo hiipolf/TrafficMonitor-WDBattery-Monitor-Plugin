@@ -1,5 +1,8 @@
 #include "WDBatteryPlugin.h"
 
+#include <windows.h>
+
+#include "config_store.h"
 #include "device_provider.h"
 
 namespace wdbm {
@@ -35,11 +38,12 @@ void CWDBatteryPlugin::DataRequired() {
     // background poller produced. No device I/O happens here.
     const Snapshot snapshot = m_worker ? m_worker->Latest() : Snapshot{};
 
-    // Until the options dialog exists (ticket #5), slot 1 takes the first Bluetooth device
-    // that reports a level. The choice is kept once made, so the slot does not jump between
-    // devices while the snapshot changes.
-    if (!m_auto_bound && snapshot.has_reading) {
-        const std::array<SlotBinding, kSlotCount> bindings = AutoBindings(snapshot.devices);
+    // Without a configuration file the built-in default applies: slot 1 takes the first
+    // Bluetooth device that reports a level. The choice is kept once made, so the slot
+    // does not jump between devices while the snapshot changes. A configuration file
+    // replaces this default.
+    if (!m_config_loaded && !m_auto_bound && snapshot.has_reading) {
+        const SlotBindings bindings = AutoBindings(snapshot.devices);
         if (!bindings[0].device_key.empty()) {
             m_bindings = bindings;
             m_auto_bound = true;
@@ -60,7 +64,7 @@ const wchar_t* CWDBatteryPlugin::GetInfo(PluginInfoIndex index) {
     case TMI_COPYRIGHT:
         return L"Copyright (C) 2026 hiipolf。基于 GPL-3.0 项目 Wireless-Device-Battery-Monitor (krisgfx9) 移植。";
     case TMI_VERSION:
-        return L"0.2.0";
+        return L"0.3.0";
     case TMI_URL:
         return L"https://github.com/hiipolf/TrafficMonitor-WDBattery-Monitor-Plugin";
     default:
@@ -100,19 +104,48 @@ void CWDBatteryPlugin::OnInitialize(ITrafficMonitor* pApp) {
 void CWDBatteryPlugin::OnExtenedInfo(ExtendedInfoIndex index, const wchar_t* data) {
     if (index == EI_CONFIG_DIR && data != nullptr) {
         m_config_dir = data;
+        // The host sends the config directory after OnInitialize, so the configuration is
+        // read here.
+        LoadConfig();
     }
 }
 
 ITMPlugin::OptionReturn CWDBatteryPlugin::ShowOptionsDialog(void* hParent) {
-    // The options dialog (slot bindings, aliases, ignore list) arrives with the slot
-    // binding ticket; until then the plugin has nothing to configure.
-    return OR_OPTION_NOT_PROVIDED;
+    OptionsDialogResult result;
+    if (m_options_dialog) {
+        result = m_options_dialog(hParent);
+    } else {
+        OptionsDialogContext context;
+        context.get_devices = [this]() { return DevicesForDialog(); };
+        context.request_poll = [this]() {
+            if (m_worker) m_worker->RequestPoll();
+        };
+        context.initial_bindings = m_bindings;
+        result = ShowOptionsDialogWindow(hParent, context);
+    }
+
+    if (!result.accepted) return OR_OPTION_UNCHANGED;
+    if (result.bindings == m_bindings) return OR_OPTION_UNCHANGED;
+
+    m_bindings = result.bindings;
+    m_config_loaded = true;  // the user's choice replaces the built-in default
+    m_auto_bound = true;
+    if (!SaveConfig()) {
+        MessageBoxW(nullptr, L"绑定已更改，但配置文件无法写入，重启宿主后可能丢失。",
+                    L"WDBattery 无线设备电量", MB_OK | MB_ICONWARNING);
+    }
+    return OR_OPTION_CHANGED;
 }
 
 const SlotState& CWDBatteryPlugin::SlotStateAt(int index) const {
     static const SlotState kEmpty;
     if (index < 0 || index >= kSlotCount) return kEmpty;
     return m_slots[index];
+}
+
+std::vector<DeviceReading> CWDBatteryPlugin::DevicesForDialog() const {
+    if (!m_worker) return {};
+    return m_worker->Latest().devices;
 }
 
 void CWDBatteryPlugin::SetPollFunctionForTesting(PollFunction poll) {
@@ -122,6 +155,41 @@ void CWDBatteryPlugin::SetPollFunctionForTesting(PollFunction poll) {
 void CWDBatteryPlugin::SetPollTimingForTesting(unsigned interval_ms, unsigned timeout_ms) {
     m_interval_ms = interval_ms;
     m_timeout_ms = timeout_ms;
+}
+
+void CWDBatteryPlugin::SetOptionsDialogForTesting(std::function<OptionsDialogResult(void*)> dialog) {
+    m_options_dialog = std::move(dialog);
+}
+
+bool CWDBatteryPlugin::ReloadConfig() {
+    LoadConfig();
+    return m_config_loaded;
+}
+
+std::wstring CWDBatteryPlugin::ConfigPath() const {
+    if (!m_config_path.empty()) return m_config_path;
+    const std::wstring dir = m_config_dir.empty() ? PluginModuleDirectory() : m_config_dir;
+    return ConfigFilePath(dir);
+}
+
+void CWDBatteryPlugin::LoadConfig() {
+    const std::wstring path = ConfigPath();
+    if (path.empty()) return;
+    SlotBindings bindings{};
+    bool existed = false;
+    if (!LoadBindings(path, bindings, existed)) return;  // no file: the built-in default stays
+    m_config_path = path;
+    if (!existed) return;
+    m_bindings = bindings;
+    m_config_loaded = true;
+    m_auto_bound = true;
+}
+
+bool CWDBatteryPlugin::SaveConfig() {
+    const std::wstring path = ConfigPath();
+    if (path.empty()) return false;
+    m_config_path = path;
+    return SaveBindings(path, m_bindings);
 }
 
 }  // namespace wdbm

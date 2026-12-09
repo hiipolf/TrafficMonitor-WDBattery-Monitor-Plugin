@@ -12,7 +12,7 @@ that reuses the upstream portable core.
 | Presentation core | `plugin/slot_model.*` | Pure: device readings + slot bindings → the texts of the eight slots. No Windows, no device, no host interface. |
 | Upstream core | `src/devices.cpp`, `src/hid.cpp`, `src/drivers/` | Device state, driver layer and protocol layer, reused as they are. |
 
-Two more pieces sit between the shell and the upstream core:
+Three more pieces sit between the shell and the upstream core:
 
 - `plugin/poll_worker.*` — the background poller. Every device read happens here, on a
   worker thread; the host only ever sees the latest snapshot. Each poll has a deadline: a
@@ -20,6 +20,11 @@ Two more pieces sit between the shell and the upstream core:
   next poll.
 - `plugin/device_provider.*` — reads the devices through the upstream layer and turns them
   into readings for the presentation core.
+- `plugin/binding_config.*`, `plugin/config_store.*` — the slot bindings as text and as a
+  file: the text form (a small INI) is pure, the file form lives in the host's plugin
+  directory.
+- `plugin/options_dialog.*` — the options window the host opens: the devices it found and
+  one picker per slot.
 
 ## What is not compiled here
 
@@ -33,6 +38,9 @@ its own minimal versions in `plugin/upstream_stubs.cpp`:
 | `battery_history::KeysAtStartup()` | empty key set | the plugin has no history file |
 | `report::DumpExtras()` | empty text | the plugin never dumps HID collections |
 
+The plugin also has its own configuration. The upstream app keeps its settings in the
+registry; the plugin never reads or writes them. The two never affect each other.
+
 ## Build
 
 `plugin/build-plugin-msvc.bat` builds:
@@ -40,6 +48,10 @@ its own minimal versions in `plugin/upstream_stubs.cpp`:
 - `build_plugin/WDBatteryPlugin.dll` — the plugin (x64), the only export is
   `TMPluginGetInstance`.
 - `build_plugin/tests/presentation_core_test.exe` — the presentation core on its own.
+- `build_plugin/tests/config_roundtrip_test.exe` — the bindings, the configuration text and
+  the configuration file.
+- `build_plugin/tests/options_dialog_test.exe` — the options window: it opens it, looks
+  at the pickers and closes it again.
 - `build_plugin/tests/fake_host_test.exe` — the in-process fake host.
 - `build_plugin/tests/real_device_probe.exe` — a development tool that reads the devices
   of this machine once and prints them.
@@ -59,8 +71,26 @@ plugin build does not touch.
 The eight slot ids are the fixed strings `wdbm_slot_1` … `wdbm_slot_8`. They do not
 depend on the device, its name or the binding order.
 
-Until the options dialog exists (the slot binding ticket), slot 1 takes the first Bluetooth
-device that reports a level; the choice is kept once made.
+## The slot bindings
+
+The options dialog (TrafficMonitor → plugin settings → this plugin → "Options") lists the
+devices the plugin found and lets the user put one of them into any of the eight slots.
+One slot holds one device: putting a device into a second slot gives it up in the first
+one.
+
+The bindings are written to `plugins\WDBatteryPlugin.ini` in the host's config directory
+and are read again when the host starts:
+
+```ini
+[Slots]
+Slot1=bt:{57603A7F-AFD8-5153-981D-EB04A6B96838}
+Slot2=hid:046D:B33A
+```
+
+- Without the file the plugin runs on its built-in default: slot 1 takes the first
+  Bluetooth device that reports a level.
+- A damaged line is skipped; the rest of the file is used.
+- An unknown field or section is ignored.
 
 ## Status
 
@@ -81,7 +111,7 @@ Not implemented yet:
 
 | Feature | Ticket |
 | --- | --- |
-| slot bindings, aliases, ignore list, options dialog | slot binding / aliases tickets |
+| device aliases, ignore list | aliases / ignore list ticket |
 | Fast Pair broadcast (Bose left/right/case) | Fast Pair ticket |
 | 2.4 GHz vendor drivers, verified on real hardware | 2.4 GHz drivers ticket |
 | release zip and download page entry | release ticket |

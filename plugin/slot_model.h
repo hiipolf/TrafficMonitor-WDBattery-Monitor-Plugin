@@ -35,6 +35,23 @@ struct SlotBinding {
     std::wstring device_key;
 };
 
+inline bool operator==(const SlotBinding& a, const SlotBinding& b) {
+    return a.device_key == b.device_key;
+}
+
+// The bindings of all eight slots: which device fills which slot.
+using SlotBindings = std::array<SlotBinding, kSlotCount>;
+
+// Puts a device into a slot. A device fills at most one slot: if it was in another slot,
+// that slot is released.
+void AssignDeviceExclusive(SlotBindings& bindings, int slot, const std::wstring& device_key);
+
+// Applies the user's choices to the current bindings. Only the slots the user touched are
+// taken over; a device chosen in two touched slots ends up in the one touched last.
+SlotBindings ApplySlotChoices(const SlotBindings& current,
+                               const std::array<std::wstring, kSlotCount>& wanted,
+                               const std::array<bool, kSlotCount>& touched);
+
 // What one slot shows.
 struct SlotState {
     bool bound = false;
@@ -49,7 +66,7 @@ struct SlotState {
 // the order the user bound them in.
 const wchar_t* SlotId(int index);
 
-// The four value texts: "82%", "⚡82%", "—" (unbound slot), "?" (bound, no level).
+// The four value texts: "82%", "\u26a182%", "\u2014" (unbound slot), "?" (bound, no level).
 std::wstring SlotValueText(const SlotState& state);
 
 // The label of a slot: the device name once bound, otherwise the slot number.
@@ -61,12 +78,12 @@ const wchar_t* SlotValueSampleText();
 // The eight slot states for a snapshot and a set of bindings. A slot whose binding names a
 // device that the snapshot does not hold stays bound, with no level: that is the "?" case.
 std::array<SlotState, kSlotCount> BuildSlotStates(const std::vector<DeviceReading>& devices,
-                                                   const std::array<SlotBinding, kSlotCount>& bindings);
+                                                   const SlotBindings& bindings);
 
 // The provisional binding used before the options dialog exists: slot 1 takes the first
 // Bluetooth device that reports a level. Candidates are ordered by key, so the choice does
 // not change between polls. Slot bindings the user makes later replace this.
-std::array<SlotBinding, kSlotCount> AutoBindings(const std::vector<DeviceReading>& devices);
+SlotBindings AutoBindings(const std::vector<DeviceReading>& devices);
 
 // The source and the category as they are shown in the tooltip.
 std::wstring SourceText(Source source);

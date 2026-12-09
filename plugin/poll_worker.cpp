@@ -38,6 +38,11 @@ Snapshot PollWorker::Latest() const {
     return latest_;
 }
 
+void PollWorker::RequestPoll() {
+    poll_requested_.store(true);
+    wake_.notify_all();
+}
+
 unsigned PollWorker::PollCount() const {
     return poll_count_.load();
 }
@@ -91,7 +96,9 @@ void PollWorker::Run() {
         if (finished) Publish(result, false);
 
         std::unique_lock<std::mutex> lock(mutex_);
-        wake_.wait_for(lock, std::chrono::milliseconds(interval_ms_), [this]() { return stop_.load(); });
+        wake_.wait_for(lock, std::chrono::milliseconds(interval_ms_),
+                       [this]() { return stop_.load() || poll_requested_.load(); });
+        poll_requested_.store(false);
     }
 }
 

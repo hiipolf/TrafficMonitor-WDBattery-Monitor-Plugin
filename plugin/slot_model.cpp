@@ -29,8 +29,30 @@ const wchar_t* SlotValueSampleText() {
     return L"100%";
 }
 
+void AssignDeviceExclusive(SlotBindings& bindings, int slot, const std::wstring& device_key) {
+    if (slot < 0 || slot >= kSlotCount) return;
+    if (!device_key.empty()) {
+        // A device fills one slot only: the slot it was in gives it up.
+        for (int i = 0; i < kSlotCount; ++i) {
+            if (i != slot && bindings[i].device_key == device_key) bindings[i].device_key.clear();
+        }
+    }
+    bindings[slot].device_key = device_key;
+}
+
+SlotBindings ApplySlotChoices(const SlotBindings& current,
+                               const std::array<std::wstring, kSlotCount>& wanted,
+                               const std::array<bool, kSlotCount>& touched) {
+    SlotBindings result = current;
+    for (int i = 0; i < kSlotCount; ++i) {
+        if (!touched[i]) continue;  // the user did not touch this slot: it keeps its device
+        AssignDeviceExclusive(result, i, wanted[i]);
+    }
+    return result;
+}
+
 std::array<SlotState, kSlotCount> BuildSlotStates(const std::vector<DeviceReading>& devices,
-                                                   const std::array<SlotBinding, kSlotCount>& bindings) {
+                                                   const SlotBindings& bindings) {
     std::array<SlotState, kSlotCount> states{};
     for (int index = 0; index < kSlotCount; ++index) {
         SlotState& state = states[index];
@@ -49,8 +71,8 @@ std::array<SlotState, kSlotCount> BuildSlotStates(const std::vector<DeviceReadin
     return states;
 }
 
-std::array<SlotBinding, kSlotCount> AutoBindings(const std::vector<DeviceReading>& devices) {
-    std::array<SlotBinding, kSlotCount> bindings{};
+SlotBindings AutoBindings(const std::vector<DeviceReading>& devices) {
+    SlotBindings bindings{};
     std::vector<const DeviceReading*> candidates;
     for (const DeviceReading& d : devices) {
         if (d.source == Source::Bluetooth && d.percent >= 0) candidates.push_back(&d);

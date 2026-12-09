@@ -9,6 +9,8 @@
 
 #include "../PluginInterface.h"
 #include "../WDBatteryPlugin.h"
+#include "../binding_config.h"
+#include "../config_store.h"
 #include "../poll_worker.h"
 #include "../slot_model.h"
 #include "../upstream_seam.h"
@@ -17,6 +19,8 @@
 
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 #include <vector>
@@ -54,6 +58,7 @@ Enumeration EnumerateLikeHost(ITMPlugin* plugin) {
 }
 
 const wchar_t* kEmDash = L"—";
+const wchar_t* kDeviceKey = L"bt:test-mouse";
 
 // The eight items: the count is fixed, the ids are unique, every text is there.
 void CheckItemContract(ITMPlugin* plugin, const wchar_t* expected_first_value) {
@@ -95,6 +100,20 @@ void CheckItemContract(ITMPlugin* plugin, const wchar_t* expected_first_value) {
     Check(plugin->GetTooltipInfo() != nullptr, "the plugin returns a tooltip");
 }
 
+// The fake device reader: one Bluetooth mouse that reports a level.
+std::vector<wdbm::DeviceReading> FakeDevices() {
+    ++g_fake_polls;
+    std::vector<wdbm::DeviceReading> readings;
+    wdbm::DeviceReading mouse;
+    mouse.key = kDeviceKey;
+    mouse.name = L"Bluetooth Mouse";
+    mouse.source = wdbm::Source::Bluetooth;
+    mouse.category = wdbm::Category::Mouse;
+    mouse.percent = 80;
+    readings.push_back(mouse);
+    return readings;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -111,18 +130,7 @@ int wmain(int argc, wchar_t** argv) {
           "enumerating items and reading values trigger no device poll");
 
     // 2. The background poller: the slot shows what the poll found.
-    plugin.SetPollFunctionForTesting([]() {
-        ++g_fake_polls;
-        std::vector<wdbm::DeviceReading> readings;
-        wdbm::DeviceReading mouse;
-        mouse.key = L"bt:test-mouse";
-        mouse.name = L"Bluetooth Mouse";
-        mouse.source = wdbm::Source::Bluetooth;
-        mouse.category = wdbm::Category::Mouse;
-        mouse.percent = 80;
-        readings.push_back(mouse);
-        return readings;
-    });
+    plugin.SetPollFunctionForTesting(FakeDevices);
     // A long interval: the worker polls once at startup and then waits, so the counter is
     // stable while the host reads.
     plugin.SetPollTimingForTesting(60000, 5000);
@@ -150,7 +158,7 @@ int wmain(int argc, wchar_t** argv) {
 
     CheckItemContract(api, L"80%");
 
-    // A poll that misses its deadline: the worker reports "read nothing" instead of
+    // 3. A poll that misses its deadline: the worker reports "read nothing" instead of
     // waiting for the device, and the host is never blocked by it.
     wdbm::PollWorker slow([]()
                            {
@@ -166,7 +174,103 @@ int wmain(int argc, wchar_t** argv) {
     Check(!timed_out.has_reading, "a timed out poll counts as no reading");
     slow.Stop();
 
-    // 3. The built DLL: load it, drive it, unload it.
+    // 4. The configuration file and the options dialog.
+    // The test works in a directory next to the executable: the system temporary
+    // directory is not writable in every environment the tests run in.
+    const std::filesystem::path config_dir =
+        std::filesystem::current_path() / L"WDBatteryPluginHostTest";
+    std::error_code ec;
+    std::filesystem::remove_all(config_dir, ec);
+    std::filesystem::create_directories(config_dir);
+    std::wstring config_dir_text = config_dir.wstring();
+    if (!config_dir_text.empty() && config_dir_text.back() != L'\\') config_dir_text += L'\\';
+    const std::wstring config_path = wdbm::ConfigFilePath(config_dir_text);
+
+    api->OnExtenedInfo(ITMPlugin::EI_CONFIG_DIR, config_dir_text.c_str());
+    Check(!std::filesystem::exists(config_path), "without a configuration file nothing is written");
+
+    // Without a configuration file the built-in default holds: the device is in slot 1.
+    api->DataRequired();
+    Check(plugin.Bindings()[0].device_key == kDeviceKey,
+          "without a configuration file the built-in default binds the device to slot 1");
+
+    // A dialog the user closes without changing anything: the host is told "unchanged".
+    plugin.SetOptionsDialogForTesting([&plugin](void*) {
+        wdbm::OptionsDialogResult result;
+        result.accepted = true;
+        result.bindings = plugin.Bindings();
+        return result;
+    });
+    Check(api->ShowOptionsDialog(nullptr) == ITMPlugin::OR_OPTION_UNCHANGED,
+          "a dialog that changes nothing returns OR_OPTION_UNCHANGED");
+    Check(!std::filesystem::exists(config_path),
+          "a dialog that changes nothing writes no configuration file");
+
+    // A dialog the user cancels: the host is told "unchanged" as well.
+    plugin.SetOptionsDialogForTesting([](void*) {
+        wdbm::OptionsDialogResult result;
+        result.accepted = false;
+        return result;
+    });
+    Check(api->ShowOptionsDialog(nullptr) == ITMPlugin::OR_OPTION_UNCHANGED,
+          "a cancelled dialog returns OR_OPTION_UNCHANGED");
+
+    // A dialog the user moves the device from slot 1 to slot 2 in.
+    plugin.SetOptionsDialogForTesting([&plugin](void*) {
+        wdbm::OptionsDialogResult result;
+        result.accepted = true;
+        const wdbm::SlotBindings current = plugin.Bindings();
+        std::array<std::wstring, wdbm::kSlotCount> wanted{};
+        std::array<bool, wdbm::kSlotCount> touched{};
+        for (int i = 0; i < wdbm::kSlotCount; ++i) wanted[i] = current[i].device_key;
+        wanted[0].clear();
+        touched[0] = true;
+        wanted[1] = kDeviceKey;
+        touched[1] = true;
+        result.bindings = wdbm::ApplySlotChoices(current, wanted, touched);
+        return result;
+    });
+    Check(api->ShowOptionsDialog(nullptr) == ITMPlugin::OR_OPTION_CHANGED,
+          "a dialog that changes a binding returns OR_OPTION_CHANGED");
+    Check(std::filesystem::exists(config_path), "the changed binding is written to the file");
+
+    // The file holds the binding, and the device fills only the slot the user chose.
+    wdbm::SlotBindings from_file{};
+    bool existed = false;
+    wdbm::LoadBindings(config_path, from_file, existed);
+    Check(existed && from_file[0].device_key.empty() && from_file[1].device_key == kDeviceKey,
+          "the configuration file holds the binding in the slot the user chose");
+    Check(plugin.Bindings() == from_file, "the plugin holds the bindings of the file");
+
+    // The host reads the new binding: slot 2 shows the device, slot 1 is empty again.
+    api->DataRequired();
+    Check(std::wstring(api->GetItem(1)->GetItemValueText()) == L"80%",
+          "the slot the user chose shows the device");
+    Check(std::wstring(api->GetItem(0)->GetItemValueText()) == kEmDash,
+          "the slot the device gave up shows the empty marker");
+
+    // A restart of the host: the configuration is read again and still holds.
+    plugin.SetOptionsDialogForTesting(nullptr);
+    Check(plugin.ReloadConfig(), "the configuration file is read again");
+    api->DataRequired();
+    Check(plugin.Bindings()[1].device_key == kDeviceKey,
+          "the binding survives a restart of the host");
+    Check(std::wstring(api->GetItem(1)->GetItemValueText()) == L"80%",
+          "the device is shown in its slot after a restart of the host");
+
+    // A damaged configuration file does not break the plugin.
+    {
+        std::ofstream file(config_path, std::ios::binary);
+        file << "[Slots]\nSlot1=bt:gone\nthis line is broken\n";
+    }
+    Check(plugin.ReloadConfig(), "a damaged configuration file is still read");
+    api->DataRequired();
+    Check(std::wstring(api->GetItem(1)->GetItemValueText()) == kEmDash,
+          "a device that is not in the snapshot leaves the slot without a level");
+
+    std::filesystem::remove_all(config_dir, ec);
+
+    // 5. The built DLL: load it, drive it, unload it.
     if (argc > 1) {
         const std::wstring dll_path = argv[1];
         HMODULE module = LoadLibraryW(dll_path.c_str());
