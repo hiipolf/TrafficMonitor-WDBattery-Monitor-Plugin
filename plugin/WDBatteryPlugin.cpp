@@ -5,6 +5,8 @@
 #include "config_store.h"
 #include "device_provider.h"
 
+#include <chrono>
+
 namespace wdbm {
 
 namespace {
@@ -13,6 +15,15 @@ namespace {
 // "read nothing" instead of blocking the next poll.
 constexpr unsigned kPollIntervalMs = 15000;
 constexpr unsigned kPollTimeoutMs = 20000;
+
+// The monotonic clock of the poll worker, so the age of a reading is measured with the
+// same clock the snapshot was stamped with.
+std::uint64_t NowMs() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
 
 }  // namespace
 
@@ -38,6 +49,15 @@ void CWDBatteryPlugin::DataRequired() {
     // background poller produced. No device I/O happens here.
     const Snapshot snapshot = m_worker ? m_worker->Latest() : Snapshot{};
 
+    // The freshness of a reading follows the time since it was taken: a new snapshot moves
+    // the last read times of the devices it holds forward, every other device keeps the
+    // time it was last read at, so what is shown about it ages.
+    if (snapshot.tick != m_last_snapshot_tick) {
+        m_last_snapshot_tick = snapshot.tick;
+        m_last_read = AdvanceLastReadTimes(m_last_read, snapshot.devices, snapshot.tick,
+                                           snapshot.published_at);
+    }
+
     // Without a configuration file the built-in default applies: slot 1 takes the first
     // Bluetooth device that reports a level. The choice is kept once made, so the slot
     // does not jump between devices while the snapshot changes. A configuration file
@@ -50,7 +70,15 @@ void CWDBatteryPlugin::DataRequired() {
         }
     }
 
-    m_slots = BuildSlotStates(snapshot.devices, m_config.slots, m_config.preferences);
+    PresentationInput input;
+    input.devices = snapshot.devices;
+    input.bindings = m_config.slots;
+    input.preferences = m_config.preferences;
+    input.last_read = m_last_read;
+    input.now_tick = NowMs();
+    input.now = std::chrono::system_clock::now();
+    input.poll_interval_ms = m_interval_ms;
+    m_slots = BuildSlotStates(input);
 }
 
 const wchar_t* CWDBatteryPlugin::GetInfo(PluginInfoIndex index) {

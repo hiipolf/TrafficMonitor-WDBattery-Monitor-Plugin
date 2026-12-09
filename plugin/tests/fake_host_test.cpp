@@ -291,6 +291,14 @@ int wmain(int argc, wchar_t** argv) {
           "the tooltip shows the alias of the device");
     Check(tooltip.find(L"Bluetooth Mouse") == std::wstring::npos,
           "the tooltip does not show the original name of an aliased device");
+    Check(tooltip.find(L"蓝牙 GATT") != std::wstring::npos,
+          "the tooltip says where the reading came from");
+    Check(tooltip.find(L"未充电") != std::wstring::npos,
+          "the tooltip says whether the device is charging");
+    Check(tooltip.find(L"新鲜") != std::wstring::npos,
+          "the tooltip says how fresh the reading is");
+    Check(tooltip.find(L"\n") == std::wstring::npos,
+          "the tooltip holds one line per bound slot");
 
     // The ignored device fills no slot, even though a slot is bound to it.
     Check(std::wstring(api->GetItem(2)->GetItemValueText()) == kEmDash,

@@ -10,7 +10,14 @@
 // reported stay unchanged; an alias changes the presentation only.
 #include "device_aliases.h"
 
+// The upstream portable freshness policy: the same thresholds, the same rule about which
+// reading refreshes the timestamp.
+#include "reading_freshness.h"
+
 #include <array>
+#include <chrono>
+#include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -33,6 +40,7 @@ struct DeviceReading {
     int percent = -1;                  // 0..100, -1 = the device answered but the level is unknown
     bool charging = false;
     bool connected = true;
+    bool asleep = false;               // the device answered, but it is sleeping
 };
 
 // Which device fills a slot. An empty key means the slot is unbound.
@@ -71,6 +79,25 @@ SlotBindings ApplySlotChoices(const SlotBindings& current,
                                const std::array<std::wstring, kSlotCount>& wanted,
                                const std::array<bool, kSlotCount>& touched);
 
+// When a device was last read: the monotonic tick (the age of the reading) and the wall
+// clock time (what the tooltip shows). A tick of zero means the device was never read.
+struct LastRead {
+    std::uint64_t tick = 0;
+    std::chrono::system_clock::time_point at{};
+};
+
+// When each device was last read, by device key.
+using LastReadTimes = std::map<std::wstring, LastRead>;
+
+// Advances the last read times with the readings of a snapshot. Only a confirmed reading
+// (the device is connected, awake and reports a level) makes a device fresh again; a
+// device that is gone, asleep or silent keeps the time it was last read at, so what is
+// shown about it ages.
+LastReadTimes AdvanceLastReadTimes(const LastReadTimes& current,
+                                    const std::vector<DeviceReading>& devices,
+                                    std::uint64_t now_tick,
+                                    std::chrono::system_clock::time_point now);
+
 // What one slot shows.
 struct SlotState {
     bool bound = false;
@@ -79,6 +106,19 @@ struct SlotState {
     std::wstring name;
     Source source = Source::Unknown;
     Category category = Category::Other;
+    LastRead last_read;                                    // when the device was last read
+    reading_freshness::State freshness = reading_freshness::State::Unknown;
+};
+
+// Everything the presentation core needs to build the texts of the eight slots.
+struct PresentationInput {
+    std::vector<DeviceReading> devices;          // the readings of the latest snapshot
+    SlotBindings bindings;                        // which device fills which slot
+    DevicePreferences preferences;                // the names and the ignore list
+    LastReadTimes last_read;                      // when each device was last read
+    std::uint64_t now_tick = 0;                  // the monotonic clock, for the age
+    std::chrono::system_clock::time_point now{}; // the wall clock, for the tooltip
+    unsigned poll_interval_ms = 15000;            // the poll interval, for the thresholds
 };
 
 // The id of a slot. Fixed strings: the id does not depend on the bound device, its name or
@@ -97,12 +137,11 @@ const wchar_t* SlotValueSampleText();
 // The eight slot states for a snapshot, a set of bindings and the user's preferences.
 // An ignored device fills no slot: the slot it was in becomes free. A device with an alias
 // is shown under that alias, also while it is not in the snapshot.
-std::array<SlotState, kSlotCount> BuildSlotStates(const std::vector<DeviceReading>& devices,
-                                                   const SlotBindings& bindings,
-                                                   const DevicePreferences& preferences);
+std::array<SlotState, kSlotCount> BuildSlotStates(const PresentationInput& input);
 
-// The tooltip of the plugin: one line per bound slot, with the name, the level, the
-// category and the source. An ignored device fills no slot, so it is not in here.
+// The tooltip of the plugin: one line per bound slot, with the name, the category, the
+// source, the level, the charging state, the time of the last read and the freshness. An
+// ignored device fills no slot, so it is not in here.
 std::wstring SlotTooltipText(const std::array<SlotState, kSlotCount>& states);
 
 // The binding used before the user makes one: slot 1 takes the first Bluetooth device that
@@ -113,5 +152,11 @@ SlotBindings AutoBindings(const std::vector<DeviceReading>& devices);
 // The source and the category as they are shown in the tooltip.
 std::wstring SourceText(Source source);
 std::wstring CategoryText(Category category);
+
+// The freshness as it is shown in the tooltip.
+std::wstring FreshnessText(reading_freshness::State state);
+
+// The time of day of a moment, as the tooltip shows it ("19:22:31").
+std::wstring ClockTimeText(std::chrono::system_clock::time_point at);
 
 }  // namespace wdbm
