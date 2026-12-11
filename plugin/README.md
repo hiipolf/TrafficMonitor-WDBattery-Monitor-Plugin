@@ -68,6 +68,25 @@ registry; the plugin never reads or writes them. The two never affect each other
 The upstream app keeps its own build line (`build-msvc.bat` → `BatteryHub.exe`), which the
 plugin build does not touch.
 
+## The release line
+
+The plugin has its own release line, separate from the upstream app:
+
+- `.github/workflows/plugin-build.yml` builds the plugin with MSVC x64 on Windows,
+  runs the plugin tests and packages the zip. It is a workflow of its own, so the
+  upstream build line (`build.yml`, `BatteryHub.exe`, the installer) stays exactly as it
+  is.
+- `plugin/package-plugin.ps1` packages the built DLL into
+  `dist/WDBatteryPlugin-<version>-x64.zip`. The zip holds `WDBatteryPlugin.dll` at its
+  root, so unpacking it into the `plugins` directory of TrafficMonitor is all that is
+  needed. The script checks that the DLL really is an x64 image before it packs it, and
+  writes `dist/SHA256SUMS.txt`.
+- A tag `wdbm-v<version>` publishes the zip as a release of this fork. The version tags
+  of the upstream app (`v<version>`) belong to the upstream product and are not used
+  here.
+
+`plugin/RELEASE-NOTES.md` is the readme that travels inside the zip.
+
 ## The value texts
 
 | Form | When |
