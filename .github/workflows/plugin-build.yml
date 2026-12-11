@@ -1,0 +1,83 @@
+name: plugin-build
+
+# The release line of the plugin: the MSVC x64 build of WDBatteryPlugin.dll and the zip
+# that carries it. It is independent of the upstream build line, which builds
+# BatteryHub.exe and the installer: this workflow only touches the plugin sources, and
+# the upstream workflow is left as it is.
+on:
+  push:
+    tags: ["wdbm-v*"]
+  pull_request:
+    paths:
+      - "plugin/**"
+      - ".github/workflows/plugin-build.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version of the plugin, as MAJOR.MINOR.PATCH"
+        required: true
+        default: "0.0.0"
+
+# Read-only by default: a pull request cannot change the repository or a release.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      # Actions are pinned to exact commits so a moved tag cannot swap in different code.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build the plugin with MSVC x64
+        shell: cmd
+        run: plugin\build-plugin-msvc.bat
+
+      - name: Run the plugin tests
+        shell: cmd
+        run: |
+          for %%t in (presentation_core_test config_roundtrip_test source_map_test fast_pair_test options_dialog_test dll_load_test fake_host_test) do (
+            build_plugin\tests\%%t.exe || exit /b 1
+          )
+
+      - name: Select the version
+        shell: pwsh
+        run: |
+          $version = '0.0.0'
+          if ('${{ inputs.version }}' -ne '') { $version = '${{ inputs.version }}' }
+          if ($env:GITHUB_REF -like 'refs/tags/wdbm-v*') { $version = $env:GITHUB_REF_NAME.Substring(6) }
+          if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Unsupported version' }
+          "PLUGIN_VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Package the release zip
+        shell: pwsh
+        run: ./plugin/package-plugin.ps1 -Version $env:PLUGIN_VERSION
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: WDBatteryPlugin
+          path: dist/*
+
+  # Only this job can publish, and only for the plugin tags of the maintainer.
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/wdbm-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: WDBatteryPlugin
+          path: dist
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          body: |
+            The TrafficMonitor plugin of this fork. Unpack the zip into the `plugins`
+            directory of your TrafficMonitor installation.
+
+            The plugin shares its device layer with the tray application
+            [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) and is
+            released under GPL-3.0.
